@@ -1,0 +1,3211 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="theme-color" content="#050507">
+    <title>Sala de Cine 3D Android - Movimiento Real 360°</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <!-- Three.js r128 desde CDN + Postprocesado Cinematográfico (Bloom / Composer) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/EffectComposer.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/RenderPass.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/ShaderPass.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/shaders/CopyShader.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/shaders/LuminosityHighPassShader.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/UnrealBloomPass.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/webxr/VRButton.js"></script>
+    <!-- Hand tracking por webcam (PC) -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+    <style>
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            overscroll-behavior: none;
+            touch-action: none;
+            background-color: #050507;
+            font-family: 'Inter', sans-serif;
+            color: #f3f4f6;
+        }
+        #canvas-container {
+            position: fixed;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 1;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+        #crosshair {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            width: 6px;
+            height: 6px;
+            background-color: rgba(255, 255, 255, 0.55);
+            border-radius: 50%;
+            transform: translate(-50%, -50%);
+            pointer-events: none;
+            z-index: 10;
+            transition: transform 0.15s ease, background-color 0.15s ease, width 0.15s ease, height 0.15s ease;
+            box-shadow: 0 0 6px rgba(0,0,0,0.8);
+        }
+        #crosshair.interactive {
+            width: 14px;
+            height: 14px;
+            background-color: rgba(245, 158, 11, 0.25);
+            border: 2px solid #f59e0b;
+        }
+        .glass-panel {
+            background: rgba(12, 13, 18, 0.82);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.85);
+        }
+        input[type=range] {
+            -webkit-appearance: none;
+            background: transparent;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            height: 16px;
+            width: 16px;
+            border-radius: 50%;
+            background: #e11d48;
+            cursor: pointer;
+            margin-top: -6px;
+            box-shadow: 0 0 10px rgba(225, 29, 72, 0.6);
+        }
+        input[type=range]::-webkit-slider-runnable-track {
+            width: 100%;
+            height: 4px;
+            cursor: pointer;
+            background: rgba(255,255,255,0.18);
+            border-radius: 2px;
+        }
+        .kbd-badge {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            padding: 2px 7px;
+            font-size: 0.72rem;
+            font-weight: 600;
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            border-bottom-width: 2px;
+            border-radius: 5px;
+            color: #fff;
+            font-family: monospace;
+        }
+        .joystick-zone {
+            touch-action: none;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        .joystick-base {
+            width: 104px;
+            height: 104px;
+            border-radius: 50%;
+            background: rgba(15, 17, 24, 0.48);
+            backdrop-filter: blur(8px);
+            -webkit-backdrop-filter: blur(8px);
+            border: 2px solid rgba(255, 255, 255, 0.18);
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5), inset 0 0 16px rgba(255, 255, 255, 0.04);
+            position: relative;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .safe-top {
+            top: max(14px, env(safe-area-inset-top));
+        }
+        .safe-left {
+            left: max(16px, env(safe-area-inset-left));
+        }
+        .safe-right {
+            right: max(16px, env(safe-area-inset-right));
+        }
+        .safe-bottom {
+            bottom: max(18px, env(safe-area-inset-bottom));
+        }
+        .joystick-knob {
+            width: 46px;
+            height: 46px;
+            border-radius: 50%;
+            background: radial-gradient(circle at 35% 35%, rgba(244, 63, 94, 0.95), rgba(159, 18, 57, 0.85));
+            border: 2px solid rgba(255, 255, 255, 0.45);
+            box-shadow: 0 4px 14px rgba(225, 29, 72, 0.5);
+            position: absolute;
+            pointer-events: none;
+            transition: transform 0.04s linear;
+        }
+        .joystick-knob.look-knob {
+            background: radial-gradient(circle at 35% 35%, rgba(245, 158, 11, 0.92), rgba(180, 83, 9, 0.85));
+            box-shadow: 0 4px 14px rgba(245, 158, 11, 0.45);
+        }
+    </style>
+</head>
+<body>
+
+    <div id="canvas-container"></div>
+    <div id="crosshair" class="hidden"></div>
+
+    <!-- Indicador de interacción contextual -->
+    <div id="interaction-prompt" class="fixed top-[54%] left-1/2 -translate-x-1/2 z-20 pointer-events-none hidden transition-opacity duration-150">
+        <div class="px-3.5 py-1.5 rounded-full bg-black/75 border border-amber-500/40 text-amber-200 text-xs font-medium flex items-center gap-2 shadow-lg backdrop-blur-md">
+            <span class="kbd-badge !text-amber-300 !border-amber-400/40">E</span>
+            <span id="interaction-text">Sentarse en butaca</span>
+        </div>
+    </div>
+
+    <!-- HUD Minimalista en vivo -->
+    <div id="live-hud" class="fixed safe-top safe-left z-10 pointer-events-none hidden flex flex-col gap-1.5 opacity-90 transition-opacity">
+        <div class="px-3 py-1.5 rounded-lg bg-black/60 backdrop-blur-sm border border-white/10 text-[11px] text-gray-300 flex items-center gap-2">
+            <span id="hud-seat-status" class="text-rose-400 font-medium">De pie • Pasillo</span>
+            <span class="text-white/20">|</span>
+            <span id="hud-sensor-status" class="text-sky-300 font-medium">📱 Sensores Listos</span>
+        </div>
+    </div>
+
+    <!-- Controles Android: Sensores de Movimiento + Joysticks de Apoyo -->
+    <div id="virtual-controls" class="fixed inset-0 z-20 pointer-events-none hidden">
+        <div class="fixed safe-top safe-right flex items-center gap-1.5 pointer-events-auto">
+            <button id="btn-touch-walk-sensor" class="px-2.5 py-2 rounded-xl bg-sky-500/25 hover:bg-sky-500/35 active:scale-95 backdrop-blur-md border border-sky-400/40 text-xs font-semibold text-sky-200 shadow-lg flex items-center gap-1 cursor-pointer" title="Caminar moviendo/dando pasos con el teléfono">
+                <span>🚶</span>
+                <span id="btn-walk-sensor-label">Pasos ON</span>
+            </button>
+            <button id="btn-touch-recenter" class="px-2.5 py-2 rounded-xl bg-black/65 hover:bg-black/80 active:scale-95 backdrop-blur-md border border-white/15 text-xs font-medium text-white shadow-lg flex items-center gap-1 cursor-pointer" title="Centrar vista hacia la pantalla">
+                <span>🎯</span>
+            </button>
+            <button id="btn-touch-fullscreen" class="px-2.5 py-2 rounded-xl bg-black/65 hover:bg-black/80 active:scale-95 backdrop-blur-md border border-white/15 text-xs font-medium text-emerald-300 shadow-lg flex items-center gap-1 cursor-pointer" title="Pantalla Completa Horizontal">
+                <span>⛶</span>
+            </button>
+            <button id="btn-touch-flashlight" class="px-2.5 py-2 rounded-xl bg-black/65 hover:bg-black/80 active:scale-95 backdrop-blur-md border border-white/15 text-xs font-medium text-amber-300 shadow-lg flex items-center gap-1 cursor-pointer">
+                <span>🔦</span>
+            </button>
+            <button id="btn-touch-menu" class="px-3 py-2 rounded-xl bg-black/65 hover:bg-black/80 active:scale-95 backdrop-blur-md border border-white/15 text-xs font-medium text-white shadow-lg flex items-center gap-1 cursor-pointer">
+                <span>☰</span>
+                <span>Menú</span>
+            </button>
+        </div>
+
+        <button id="btn-touch-interact" class="fixed bottom-32 left-1/2 -translate-x-1/2 px-4 py-2.5 rounded-full bg-amber-500/95 hover:bg-amber-400 active:scale-95 text-gray-950 font-bold text-xs shadow-xl border border-amber-200 hidden pointer-events-auto flex items-center gap-2 cursor-pointer">
+            <span>🪑</span>
+            <span id="btn-touch-interact-label">Sentarse</span>
+        </button>
+
+        <div id="joy-move-zone" class="joystick-zone fixed safe-bottom safe-left pointer-events-auto flex flex-col items-center gap-1 opacity-75">
+            <div id="joy-move-base" class="joystick-base">
+                <div id="joy-move-knob" class="joystick-knob"></div>
+            </div>
+            <span class="text-[10px] uppercase tracking-wider text-white/50 font-semibold">Mover</span>
+        </div>
+
+        <div id="joy-look-zone" class="joystick-zone fixed safe-bottom safe-right pointer-events-auto flex flex-col items-center gap-1 opacity-75">
+            <div id="joy-look-base" class="joystick-base">
+                <div id="joy-look-knob" class="joystick-knob look-knob"></div>
+            </div>
+            <span class="text-[10px] uppercase tracking-wider text-white/50 font-semibold">Mirar</span>
+        </div>
+    </div>
+
+    <!-- Menú Principal / Bienvenida Android -->
+    <div id="menu-overlay" class="fixed inset-0 z-30 flex items-center justify-center p-3 sm:p-4 bg-black/65 backdrop-blur-sm transition-opacity duration-300 overflow-y-auto">
+        <div class="glass-panel w-full max-w-2xl rounded-2xl p-5 md:p-8 text-gray-100 relative overflow-hidden my-auto max-h-[94vh] overflow-y-auto">
+            <div class="absolute -top-24 -right-24 w-48 h-48 bg-rose-600/20 rounded-full blur-3xl pointer-events-none"></div>
+            <div class="absolute -bottom-24 -left-24 w-48 h-48 bg-amber-500/15 rounded-full blur-3xl pointer-events-none"></div>
+
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/10 pb-5 mb-6">
+                <div>
+                    <div class="flex items-center gap-2 text-rose-500 text-xs font-bold tracking-widest uppercase mb-1">
+                        <span class="w-2 h-2 rounded-full bg-rose-500 animate-pulse"></span>
+                        Android Edition • Movimiento Real 360°
+                    </div>
+                    <h1 class="text-2xl md:text-3xl font-bold tracking-tight text-white">Gran Cine Imperial 3D</h1>
+                    <p class="text-xs text-gray-400 mt-1">Gira y camina con tu teléfono en la mano para explorar la sala</p>
+                </div>
+                <div class="flex flex-col gap-2">
+                    <button id="btn-enter" class="px-6 py-3.5 rounded-xl bg-gradient-to-r from-rose-600 to-rose-700 hover:from-rose-500 hover:to-rose-600 text-white font-semibold text-sm shadow-lg shadow-rose-900/40 transition-all transform active:scale-[0.98] cursor-pointer flex items-center justify-center gap-2">
+                        <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+                        <span id="btn-enter-text">Entrar con Sensores Android</span>
+                    </button>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
+                <!-- Columna 1: Controles de Proyección -->
+                <div class="space-y-4 bg-white/[0.03] p-4 rounded-xl border border-white/5">
+                    <h2 class="text-xs font-semibold uppercase tracking-wider text-gray-400 flex items-center gap-2">
+                        <svg class="w-4 h-4 text-rose-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 4v16M17 4v16M3 8h4m10 0h4M3 12h18M3 16h4m10 0h4M4 20h16a1 1 0 001-1V5a1 1 0 00-1-1H4a1 1 0 00-1 1v14a1 1 0 001 1z"></path></svg>
+                        Cabina de Proyección
+                    </h2>
+
+                    <div class="flex items-center justify-between gap-2">
+                        <button id="btn-play-pause" class="flex-1 py-2 px-3 rounded-lg bg-white/10 hover:bg-white/15 border border-white/10 text-xs font-medium flex items-center justify-center gap-2 transition cursor-pointer">
+                            <span id="play-pause-icon">▶️</span>
+                            <span id="play-pause-label">Iniciar Película</span>
+                        </button>
+                        <button id="btn-audio-toggle" class="py-2 px-3 rounded-lg bg-white/10 hover:bg-white/15 border border-white/10 text-xs font-medium flex items-center justify-center gap-1.5 transition cursor-pointer" title="Silenciar / Activar sonido del video (Tecla M)">
+                            <span id="audio-icon">🔇</span>
+                            <span id="audio-label">Silenciado</span>
+                        </button>
+                    </div>
+
+                    <div id="video-transport-controls" class="space-y-2 pt-1">
+                        <div>
+                            <div class="flex justify-between text-[11px] text-gray-400 mb-1">
+                                <span id="video-time-current">00:00</span>
+                                <span id="video-status-badge" class="text-rose-400 font-medium">Conectando video HD...</span>
+                                <span id="video-time-duration">00:00</span>
+                            </div>
+                            <input id="video-seek-slider" type="range" min="0" max="100" step="0.1" value="0" class="w-full">
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <span class="text-[11px] text-gray-400">Volumen</span>
+                            <input id="video-volume-slider" type="range" min="0" max="100" value="80" class="flex-1">
+                        </div>
+                    </div>
+
+                    <div>
+                        <label class="block text-xs text-gray-400 mb-1.5">Fuente en Pantalla Gigante</label>
+                        <select id="scene-selector" class="w-full bg-black/60 border border-white/15 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-rose-500 cursor-pointer">
+                            <option value="demo_video" selected>00. Película Demo HD (Tears of Steel / Bunny)</option>
+                            <option value="odyssey">01. Odisea Cósmica (Sci-Fi Procedural)</option>
+                            <option value="cyberpunk">02. Horizonte Neón 2099 (Synthwave)</option>
+                            <option value="countdown">03. Cuenta Regresiva Clásica 35mm</option>
+                            <option value="custom" id="option-custom-video" disabled>04. Video Local Cargado</option>
+                        </select>
+                    </div>
+
+                    <div>
+                        <label for="video-upload" class="w-full py-2 px-3 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-200 text-xs font-medium flex items-center justify-center gap-2 cursor-pointer transition">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"></path></svg>
+                            <span>Proyectar Video Local (.mp4 / .webm / .ogg)</span>
+                        </label>
+                        <input id="video-upload" type="file" accept="video/*" class="hidden">
+                        <p id="video-filename" class="text-[11px] text-gray-400 mt-1 truncate hidden"></p>
+                    </div>
+                </div>
+
+                <!-- Columna 2: Iluminación y Ambiente -->
+                <div class="space-y-4 bg-white/[0.03] p-4 rounded-xl border border-white/5">
+                    <h2 class="text-xs font-semibold uppercase tracking-wider text-gray-400 flex items-center gap-2">
+                        <svg class="w-4 h-4 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"></path></svg>
+                        Iluminación de Sala
+                    </h2>
+
+                    <div>
+                        <div class="flex justify-between text-xs mb-1.5">
+                            <span class="text-gray-300">Luces de Sala (Apliques)</span>
+                            <span id="light-level-text" class="text-amber-400 font-medium">20% (Función)</span>
+                        </div>
+                        <input id="room-lights-slider" type="range" min="0" max="100" value="20" class="w-full">
+                        <div class="flex gap-2 mt-2">
+                            <button id="preset-dark" class="flex-1 py-1 px-2 rounded bg-white/5 hover:bg-white/10 text-[11px] text-gray-300 border border-white/10 cursor-pointer">Apagadas (0%)</button>
+                            <button id="preset-movie" class="flex-1 py-1 px-2 rounded bg-white/5 hover:bg-white/10 text-[11px] text-gray-300 border border-white/10 cursor-pointer">Función (20%)</button>
+                            <button id="preset-cleaning" class="flex-1 py-1 px-2 rounded bg-white/5 hover:bg-white/10 text-[11px] text-gray-300 border border-white/10 cursor-pointer">Limpieza (100%)</button>
+                        </div>
+                    </div>
+
+                    <div class="pt-1 flex items-center justify-between border-t border-white/5">
+                        <span class="text-xs text-gray-300">Caminar moviendo teléfono</span>
+                        <button id="btn-step-menu-toggle" class="px-3 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 text-xs font-medium text-sky-300 border border-sky-400/30 cursor-pointer">
+                            Activado (Podómetro)
+                        </button>
+                    </div>
+
+                    <div class="pt-1 flex items-center justify-between border-t border-white/5">
+                        <span class="text-xs text-gray-300">Rendimiento Gráfico</span>
+                        <button id="btn-quality-toggle" class="px-3 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-xs font-medium text-emerald-300 border border-emerald-500/30 cursor-pointer">
+                            Android 60 FPS (Fluido)
+                        </button>
+                    </div>
+
+                    <div class="pt-1 border-t border-white/5">
+                        <span class="block text-xs text-gray-400 mb-1.5">Ubicación rápida</span>
+                        <div class="grid grid-cols-3 gap-1.5">
+                            <button data-teleport="aisle" class="teleport-btn py-1.5 px-2 rounded bg-white/5 hover:bg-white/15 text-[11px] border border-white/10 cursor-pointer">Pasillo</button>
+                            <button data-teleport="vip" class="teleport-btn py-1.5 px-2 rounded bg-white/5 hover:bg-white/15 text-[11px] border border-white/10 cursor-pointer">Butaca VIP</button>
+                            <button data-teleport="front" class="teleport-btn py-1.5 px-2 rounded bg-white/5 hover:bg-white/15 text-[11px] border border-white/10 cursor-pointer">Primera Fila</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="bg-black/40 rounded-xl p-3.5 border border-white/5 flex flex-wrap items-center justify-between gap-3 text-xs text-gray-400">
+                <div class="flex items-center gap-2">
+                    <span class="kbd-badge">📱</span>
+                    <span>Gira el teléfono para mirar 360°</span>
+                </div>
+                <div class="flex items-center gap-2">
+                    <span class="kbd-badge">🚶</span>
+                    <span>Camina / mueve el celular para avanzar</span>
+                </div>
+                <div class="flex items-center gap-2">
+                    <span class="kbd-badge">🪑</span>
+                    <span>Toca «Sentarse» frente a una butaca</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Video oculto para reproducción -->
+    <video id="local-video-element" loop muted playsinline crossorigin="anonymous" preload="auto" style="position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;"></video>
+
+    <!-- Notificación Toast -->
+    <div id="toast-msg" class="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-full bg-gray-900/90 border border-white/15 text-xs text-white shadow-xl opacity-0 pointer-events-none transition-opacity duration-300"></div>
+
+    <script>
+        /**
+         * SALA DE CINE 3D REALISTA EN PRIMERA PERSONA (FPS)
+         * Arquitectura orgánica curva en Three.js con texturas procedurales PBR,
+         * gradas escalonadas, butacas ergonómicas biseladas, proyección de video real HD
+         * que se inicia automáticamente al sentarse, cuerpo/manos FPS, WebXR VR y Hand Tracking por webcam.
+         */
+
+        // ==========================================
+        // 1. VARIABLES GLOBALES Y CONFIGURACIÓN
+        // ==========================================
+        let scene, camera, renderer, composer, bloomPass, clock;
+        let userRig;
+        let hand1, hand2;
+        let fpBody = null;
+
+        // Webcam hand tracking (PC)
+        let webcamHands = null;
+        let webcamCameraFeed = null;
+        let webcamVideoEl = null;
+        let webcamTrackingActive = false;
+        let webcamHandModels = { Left: null, Right: null };
+
+        let isPointerLocked = false;
+        let isInCinemaMode = false;
+        let isSeated = false;
+        let currentSeatData = null;
+        let flashlightOn = false;
+        let isMoviePlaying = false;
+        let currentMovieMode = 'demo_video';
+        let movieTime = 0;
+
+        // Geometría arquitectónica
+        const ROOM = {
+            width: 22,
+            length: 30,
+            height: 11.5,
+            screenZ: -13.6,
+            stageDepth: 3.4,
+            rows: 11,
+            rowDepth: 1.45,
+            stepHeight: 0.34,
+            firstRowZ: -7.5,
+            aisleHalfWidth: 1.15
+        };
+
+        // Jugador FPS
+        const player = {
+            position: new THREE.Vector3(0, 1.72, 6.5),
+            velocity: new THREE.Vector3(),
+            yaw: 0,
+            pitch: 0.04,
+            eyeHeight: 1.72,
+            seatedEyeHeight: 1.18,
+            currentFloorY: 0,
+            walkSpeed: 4.5,
+            sprintSpeed: 7.2,
+            radius: 0.42,
+            headBobTimer: 0
+        };
+
+        const keys = {
+            KeyW: false, KeyS: false, KeyA: false, KeyD: false,
+            ArrowUp: false, ArrowDown: false, ArrowLeft: false, ArrowRight: false,
+            ShiftLeft: false, ShiftRight: false
+        };
+
+        const joyMove = { active: false, pointerId: null, x: 0, y: 0 };
+        const joyLook = { active: false, pointerId: null, x: 0, y: 0 };
+        let prevGamepadButtons = [];
+
+        // Soporte Android: Giroscopio 360°, Podómetro Inercial (caminar con el teléfono), Pantalla Completa y Calidad
+        const isAndroidOrMobile = true;
+        let gyroEnabled = true;
+        let stepWalkEnabled = true;
+        let lastGyroAlpha = null;
+        let lastGyroBeta = null;
+        let lastGyroGamma = null;
+        let phoneForwardImpulse = 0;
+        let filteredAccelMag = 9.81;
+        let lastStepTimestamp = 0;
+        let graphicsQualityMode = 'android';
+
+        // Objetos interactivos y luces
+        const seatsList = [];
+        let controlPanelMesh = null;
+        let hoveredInteractable = null;
+        const raycaster = new THREE.Raycaster();
+        const centerNDC = new THREE.Vector2(0, 0);
+
+        let screenMesh, screenLightMain, screenLightFill, projectorBeamMesh, flashlightSpot;
+        const wallSconces = [];
+        let dustParticles;
+        const audienceMembers = [];
+
+        // Video y Canvas
+        let screenCanvas, screenCtx, sampleCanvas, sampleCtx, proceduralTexture, videoTexture;
+        let videoElement = null;
+        let isDemoVideoReady = false;
+        let demoStreamIndex = 0;
+        const DEMO_VIDEO_STREAMS = [
+            'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4',
+            'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4',
+            'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/Sintel.mp4'
+        ];
+
+        // ==========================================
+        // 2. GENERADORES DE TEXTURAS PROCEDURALES PBR
+        // ==========================================
+        function createCarpetTexture() {
+            const c = document.createElement('canvas');
+            c.width = 512; c.height = 512;
+            const ctx = c.getContext('2d');
+
+            ctx.fillStyle = '#2d0811';
+            ctx.fillRect(0, 0, 512, 512);
+
+            for (let i = 0; i < 16000; i++) {
+                ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.16)';
+                ctx.fillRect(Math.random() * 512, Math.random() * 512, 2, 2);
+            }
+
+            ctx.strokeStyle = 'rgba(212, 162, 76, 0.24)';
+            ctx.lineWidth = 3;
+            for (let y = -128; y <= 640; y += 128) {
+                for (let x = -128; x <= 640; x += 128) {
+                    ctx.beginPath();
+                    ctx.arc(x, y, 56, 0, Math.PI * 2);
+                    ctx.stroke();
+
+                    ctx.beginPath();
+                    ctx.moveTo(x, y - 34);
+                    ctx.lineTo(x + 34, y);
+                    ctx.lineTo(x, y + 34);
+                    ctx.lineTo(x - 34, y);
+                    ctx.closePath();
+                    ctx.stroke();
+                }
+            }
+
+            const tex = new THREE.CanvasTexture(c);
+            tex.wrapS = THREE.RepeatWrapping;
+            tex.wrapT = THREE.RepeatWrapping;
+            tex.repeat.set(14, 18);
+            tex.anisotropy = 8;
+            return tex;
+        }
+
+        function createAcousticWallTexture() {
+            const c = document.createElement('canvas');
+            c.width = 512; c.height = 512;
+            const ctx = c.getContext('2d');
+
+            const grad = ctx.createLinearGradient(0, 0, 512, 0);
+            grad.addColorStop(0, '#12131a');
+            grad.addColorStop(0.5, '#1b1d26');
+            grad.addColorStop(1, '#12131a');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, 512, 512);
+
+            for (let x = 0; x < 512; x += 16) {
+                ctx.fillStyle = 'rgba(0,0,0,0.45)';
+                ctx.fillRect(x, 0, 5, 512);
+                ctx.fillStyle = 'rgba(255,255,255,0.03)';
+                ctx.fillRect(x + 5, 0, 2, 512);
+            }
+
+            for (let i = 0; i < 8000; i++) {
+                ctx.fillStyle = 'rgba(255,255,255,0.02)';
+                ctx.fillRect(Math.random() * 512, Math.random() * 512, 1.5, 1.5);
+            }
+
+            const tex = new THREE.CanvasTexture(c);
+            tex.wrapS = THREE.RepeatWrapping;
+            tex.wrapT = THREE.RepeatWrapping;
+            tex.repeat.set(10, 4);
+            tex.anisotropy = 8;
+            return tex;
+        }
+
+        function createVelvetTexture() {
+            const c = document.createElement('canvas');
+            c.width = 256; c.height = 256;
+            const ctx = c.getContext('2d');
+
+            ctx.fillStyle = '#5c0c1b';
+            ctx.fillRect(0, 0, 256, 256);
+
+            for (let i = 0; i < 9000; i++) {
+                const v = Math.random();
+                ctx.fillStyle = v > 0.55 ? 'rgba(255,140,160,0.06)' : 'rgba(15,0,5,0.18)';
+                ctx.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
+            }
+
+            const tex = new THREE.CanvasTexture(c);
+            tex.wrapS = THREE.RepeatWrapping;
+            tex.wrapT = THREE.RepeatWrapping;
+            tex.repeat.set(3, 3);
+            return tex;
+        }
+
+        function createSeatNumberBadge(text, isVip) {
+            const c = document.createElement('canvas');
+            c.width = 128; c.height = 128;
+            const ctx = c.getContext('2d');
+
+            ctx.fillStyle = isVip ? '#2e1d06' : '#14151c';
+            ctx.beginPath();
+            ctx.arc(64, 64, 58, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.strokeStyle = isVip ? '#f59e0b' : 'rgba(255,255,255,0.35)';
+            ctx.lineWidth = 5;
+            ctx.stroke();
+
+            ctx.fillStyle = isVip ? '#fcd34d' : '#f3f4f6';
+            ctx.font = 'bold 46px Inter, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(text, 64, 66);
+
+            return new THREE.CanvasTexture(c);
+        }
+
+        function createExitSignTexture() {
+            const c = document.createElement('canvas');
+            c.width = 256; c.height = 96;
+            const ctx = c.getContext('2d');
+
+            ctx.fillStyle = '#041f11';
+            ctx.fillRect(0, 0, 256, 96);
+            ctx.strokeStyle = '#10b981';
+            ctx.lineWidth = 6;
+            ctx.strokeRect(4, 4, 248, 88);
+
+            ctx.fillStyle = '#34d399';
+            ctx.font = 'bold 44px Inter, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('SALIDA', 128, 50);
+
+            return new THREE.CanvasTexture(c);
+        }
+
+        function createEnvironmentReflectionTexture() {
+            const c = document.createElement('canvas');
+            c.width = 256; c.height = 128;
+            const ctx = c.getContext('2d');
+            const grad = ctx.createLinearGradient(0, 0, 0, 128);
+            grad.addColorStop(0, '#1e2230');
+            grad.addColorStop(0.5, '#2b1820');
+            grad.addColorStop(1, '#09090d');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, 256, 128);
+
+            ctx.fillStyle = 'rgba(255, 200, 140, 0.35)';
+            ctx.fillRect(20, 48, 216, 12);
+
+            const tex = new THREE.CanvasTexture(c);
+            tex.mapping = THREE.EquirectangularReflectionMapping;
+            return tex;
+        }
+
+        // ==========================================
+        // 3. WEBCAM HAND TRACKING (PC) Y WEBXR HANDS
+        // ==========================================
+        const HAND_CONNECTIONS = [
+            [0,1],[1,2],[2,3],[3,4],
+            [0,5],[5,6],[6,7],[7,8],
+            [5,9],[9,10],[10,11],[11,12],
+            [9,13],[13,14],[14,15],[15,16],
+            [13,17],[17,18],[18,19],[19,20],
+            [0,17]
+        ];
+
+        function createWebcamHandModel(label) {
+            const group = new THREE.Group();
+            group.name = 'webcam-hand-' + label;
+            group.visible = false;
+
+            const jointMat = new THREE.MeshStandardMaterial({ color: 0xe9c8ac, roughness: 0.35, metalness: 0.08, emissive: 0x1a120d, emissiveIntensity: 0.08 });
+            const tipMat = new THREE.MeshStandardMaterial({ color: 0xf2d8c4, roughness: 0.3, metalness: 0.06, emissive: 0x1a120d, emissiveIntensity: 0.06 });
+            const jointGeo = new THREE.SphereGeometry(0.009, 8, 8);
+            const tipGeo = new THREE.SphereGeometry(0.0075, 8, 8);
+
+            const joints = [];
+            for (let i = 0; i < 21; i++) {
+                const isTip = [4,8,12,16,20].includes(i);
+                const m = new THREE.Mesh(isTip ? tipGeo : jointGeo, isTip ? tipMat : jointMat);
+                m.visible = false;
+                group.add(m);
+                joints.push(m);
+            }
+
+            // Líneas de conexión
+            const linePos = new Float32Array(HAND_CONNECTIONS.length * 2 * 3);
+            const lineGeo = new THREE.BufferGeometry();
+            lineGeo.setAttribute('position', new THREE.BufferAttribute(linePos, 3));
+            const lineMat = new THREE.LineBasicMaterial({ color: 0xffd9b8, transparent: true, opacity: 0.85 });
+            const lines = new THREE.LineSegments(lineGeo, lineMat);
+            lines.frustumCulled = false;
+            lines.visible = false;
+            group.add(lines);
+
+            // Palma
+            const palm = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.015, 0.085), jointMat);
+            palm.visible = false;
+            group.add(palm);
+
+            return { group, joints, lines, palm, label };
+        }
+
+        function ensureWebcamHandModels() {
+            if (!webcamHandModels.Left) {
+                webcamHandModels.Left = createWebcamHandModel('Left');
+                scene.add(webcamHandModels.Left.group);
+            }
+            if (!webcamHandModels.Right) {
+                webcamHandModels.Right = createWebcamHandModel('Right');
+                scene.add(webcamHandModels.Right.group);
+            }
+        }
+
+        function updateWebcamHandModel(model, landmarks) {
+            if (!model) return;
+            const { group, joints, lines, palm } = model;
+            if (!landmarks || !landmarks.length) {
+                group.visible = false;
+                return;
+            }
+            group.visible = true;
+            lines.visible = true;
+
+            // Calcular escala aparente de la mano en pantalla (muñeca 0 a nudillo medio 9)
+            // Cuando acercas la mano a la cámara/cara, handSpan aumenta y la distancia lz se reduce
+            const dxSpan = (landmarks[9].x - landmarks[0].x);
+            const dySpan = (landmarks[9].y - landmarks[0].y);
+            const handSpan = Math.hypot(dxSpan, dySpan);
+            const spanFactor = Math.max(0.08, Math.min(0.45, handSpan));
+            const dynamicBaseDepth = 1.02 - ((spanFactor - 0.08) / 0.37) * 0.62;
+
+            const scaleX = 0.42;
+            const scaleY = 0.32;
+            const scaleZ = 0.32;
+            const minDepth = 0.28;
+            const maxDepth = 1.12;
+
+            const worldPoints = [];
+            for (let i = 0; i < 21; i++) {
+                const lm = landmarks[i];
+                const lx = (0.5 - lm.x) * scaleX;
+                const ly = (0.5 - lm.y) * scaleY;
+                // lm.z en MediaPipe es negativo cuando el punto está más cerca de la cámara;
+                // al sumarlo a dynamicBaseDepth, acercar la mano reduce rawDepth (acerca la mano a la cámara)
+                const rawDepth = dynamicBaseDepth + (lm.z || 0) * scaleZ;
+                const clampedDepth = Math.max(minDepth, Math.min(maxDepth, rawDepth));
+                const lz = -clampedDepth;
+                const v = new THREE.Vector3(lx, ly, lz);
+                v.applyMatrix4(camera.matrixWorld);
+                worldPoints.push(v);
+                joints[i].position.copy(v);
+                joints[i].visible = true;
+            }
+
+            const posAttr = lines.geometry.getAttribute('position');
+            let p = 0;
+            for (let i = 0; i < HAND_CONNECTIONS.length; i++) {
+                const a = worldPoints[HAND_CONNECTIONS[i][0]];
+                const b = worldPoints[HAND_CONNECTIONS[i][1]];
+                posAttr.array[p++] = a.x; posAttr.array[p++] = a.y; posAttr.array[p++] = a.z;
+                posAttr.array[p++] = b.x; posAttr.array[p++] = b.y; posAttr.array[p++] = b.z;
+            }
+            posAttr.needsUpdate = true;
+
+            const wrist = worldPoints[0];
+            const indexMcp = worldPoints[5];
+            const pinkyMcp = worldPoints[17];
+            const middle = new THREE.Vector3().addVectors(indexMcp, pinkyMcp).multiplyScalar(0.5);
+            palm.position.copy(middle.clone().lerp(wrist, 0.25));
+            palm.visible = true;
+
+            const xAxis = new THREE.Vector3().subVectors(indexMcp, pinkyMcp).normalize();
+            const yAxisTemp = new THREE.Vector3().subVectors(middle, wrist).normalize();
+            const zAxis = new THREE.Vector3().crossVectors(xAxis, yAxisTemp).normalize();
+            const yAxis = new THREE.Vector3().crossVectors(zAxis, xAxis).normalize();
+            const m4 = new THREE.Matrix4().makeBasis(xAxis, zAxis, yAxis);
+            palm.quaternion.setFromRotationMatrix(m4);
+        }
+
+        function onWebcamHandsResults(results) {
+            if (!webcamTrackingActive) return;
+            ensureWebcamHandModels();
+
+            if (webcamHandModels.Left) webcamHandModels.Left.group.visible = false;
+            if (webcamHandModels.Right) webcamHandModels.Right.group.visible = false;
+
+            const hands = results.multiHandLandmarks || [];
+            const handed = results.multiHandedness || [];
+            for (let i = 0; i < hands.length; i++) {
+                let label = handed[i] && handed[i].label ? handed[i].label : (i === 0 ? 'Left' : 'Right');
+                if (label === 'Left') label = 'Right';
+                else if (label === 'Right') label = 'Left';
+
+                const model = webcamHandModels[label] || (i === 0 ? webcamHandModels.Right : webcamHandModels.Left);
+                updateWebcamHandModel(model, hands[i]);
+            }
+        }
+
+        async function startWebcamHandTracking() {
+            if (webcamTrackingActive) {
+                showToast('Hand tracking de cámara ya está activo');
+                return;
+            }
+            if (typeof Hands === 'undefined' || typeof Camera === 'undefined') {
+                showToast('No se pudo cargar MediaPipe Hands. Revisa tu conexión.');
+                return;
+            }
+
+            try {
+                showToast('Activando cámara para hand tracking...');
+                ensureWebcamHandModels();
+
+                if (!webcamVideoEl) {
+                    webcamVideoEl = document.createElement('video');
+                    webcamVideoEl.id = 'webcam-hand-video';
+                    webcamVideoEl.autoplay = true;
+                    webcamVideoEl.playsInline = true;
+                    webcamVideoEl.muted = true;
+                    webcamVideoEl.style.position = 'fixed';
+                    webcamVideoEl.style.right = '12px';
+                    webcamVideoEl.style.bottom = '12px';
+                    webcamVideoEl.style.width = '180px';
+                    webcamVideoEl.style.height = '135px';
+                    webcamVideoEl.style.objectFit = 'cover';
+                    webcamVideoEl.style.borderRadius = '12px';
+                    webcamVideoEl.style.border = '1px solid rgba(255,255,255,0.2)';
+                    webcamVideoEl.style.zIndex = '80';
+                    webcamVideoEl.style.opacity = '0.85';
+                    webcamVideoEl.style.transform = 'scaleX(-1)';
+                    webcamVideoEl.style.display = 'none';
+                    document.body.appendChild(webcamVideoEl);
+                }
+                webcamVideoEl.style.display = 'block';
+
+                webcamHands = new Hands({
+                    locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+                });
+                webcamHands.setOptions({
+                    maxNumHands: 2,
+                    modelComplexity: 1,
+                    minDetectionConfidence: 0.6,
+                    minTrackingConfidence: 0.5
+                });
+                webcamHands.onResults(onWebcamHandsResults);
+
+                webcamCameraFeed = new Camera(webcamVideoEl, {
+                    onFrame: async () => {
+                        if (!webcamTrackingActive || !webcamHands) return;
+                        try {
+                            await webcamHands.send({ image: webcamVideoEl });
+                        } catch (err) {
+                            console.warn('webcamHands.send error', err);
+                        }
+                    },
+                    width: 640,
+                    height: 480
+                });
+
+                webcamTrackingActive = true;
+                await webcamCameraFeed.start();
+                enterCinemaMode(false);
+                const btn = document.getElementById('btn-webcam-hands');
+                if (btn) btn.textContent = '🖐️ Cámara de manos activa';
+                showToast('🖐️ Hand tracking por cámara activo (PC)');
+            } catch (err) {
+                console.error('Error iniciando webcam hand tracking:', err);
+                webcamTrackingActive = false;
+                showToast('No se pudo acceder a la cámara. Permite el permiso de cámara.');
+            }
+        }
+
+        function createHandJointMaterial() {
+            return new THREE.MeshStandardMaterial({
+                color: 0xe9c8ac,
+                roughness: 0.42,
+                metalness: 0.08,
+                emissive: 0x1a120d,
+                emissiveIntensity: 0.08
+            });
+        }
+
+        function setupHandTracking() {
+            const jointMat = createHandJointMaterial();
+            const tipMat = new THREE.MeshStandardMaterial({
+                color: 0xf2d8c4,
+                roughness: 0.32,
+                metalness: 0.06,
+                emissive: 0x1a120d,
+                emissiveIntensity: 0.06
+            });
+
+            function bindHand(hand, label) {
+                hand.userData.ready = false;
+                hand.userData.label = label;
+
+                hand.addEventListener('connected', function (event) {
+                    hand.userData.inputSource = event.data;
+                    hand.visible = true;
+                });
+
+                hand.addEventListener('disconnected', function () {
+                    hand.userData.inputSource = null;
+                    hand.userData.ready = false;
+                    hand.visible = false;
+                });
+
+                hand.userData.tryBuild = function () {
+                    if (hand.userData.ready) return;
+                    if (!hand.joints) return;
+                    const jointNames = Object.keys(hand.joints);
+                    if (!jointNames.length) return;
+
+                    for (let i = 0; i < jointNames.length; i++) {
+                        const name = jointNames[i];
+                        const joint = hand.joints[name];
+                        if (!joint || joint.userData._handMesh) continue;
+
+                        const isTip = name.indexOf('tip') !== -1;
+                        const isWrist = name === 'wrist';
+                        const radius = isTip ? 0.0065 : (isWrist ? 0.011 : 0.0075);
+                        const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 7, 7), isTip ? tipMat : jointMat);
+                        mesh.name = 'hand-joint-' + name;
+                        joint.add(mesh);
+                        joint.userData._handMesh = mesh;
+                    }
+
+                    const wrist = hand.joints['wrist'];
+                    if (wrist && !wrist.userData._palmMesh) {
+                        const palm = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.016, 0.082), jointMat);
+                        palm.position.set(0, -0.006, 0.045);
+                        palm.name = 'hand-palm';
+                        wrist.add(palm);
+                        wrist.userData._palmMesh = palm;
+                    }
+
+                    hand.userData.ready = true;
+                };
+
+                userRig.add(hand);
+            }
+
+            hand1 = renderer.xr.getHand(0);
+            hand2 = renderer.xr.getHand(1);
+            hand1.visible = false;
+            hand2.visible = false;
+            bindHand(hand1, 'left');
+            bindHand(hand2, 'right');
+        }
+
+        function init() {
+            const container = document.getElementById('canvas-container');
+            clock = new THREE.Clock();
+
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x040407);
+            scene.fog = new THREE.FogExp2(0x05060a, 0.017);
+            scene.environment = createEnvironmentReflectionTexture();
+
+            camera = new THREE.PerspectiveCamera(66, window.innerWidth / window.innerHeight, 0.1, 80);
+            camera.rotation.order = 'YXZ';
+
+            // Rig del usuario: permite mover al jugador en desktop y en VR sin romper el tracking del headset
+            userRig = new THREE.Group();
+            userRig.position.set(player.position.x, 0, player.position.z);
+            userRig.add(camera);
+            scene.add(userRig);
+            camera.position.set(0, player.eyeHeight, 0);
+
+            renderer = new THREE.WebGLRenderer({ antialias: !isAndroidOrMobile, powerPreference: 'high-performance' });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, isAndroidOrMobile ? 1.5 : 2));
+            renderer.shadowMap.enabled = !isAndroidOrMobile;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            renderer.toneMapping = THREE.ACESFilmicToneMapping;
+            renderer.toneMappingExposure = 1.15;
+            renderer.xr.enabled = true;
+            container.appendChild(renderer.domElement);
+
+            // Botón VR + hand tracking (manos visibles dentro del cine virtual)
+            if (typeof VRButton !== 'undefined') {
+                const vrBtn = VRButton.createButton(renderer, {
+                    optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking', 'layers']
+                });
+                vrBtn.style.zIndex = '120';
+                document.body.appendChild(vrBtn);
+            }
+
+            setupHandTracking();
+
+            renderer.xr.addEventListener('sessionstart', () => {
+                isInCinemaMode = true;
+                document.getElementById('menu-overlay').classList.add('hidden');
+                if (webcamHandModels.Left) webcamHandModels.Left.group.visible = false;
+                if (webcamHandModels.Right) webcamHandModels.Right.group.visible = false;
+                showToast('🥽 VR activo: abre y mueve las manos para ver el hand tracking');
+            });
+
+            renderer.xr.addEventListener('sessionend', () => {
+                userRig.rotation.y = 0;
+                camera.rotation.set(player.pitch, player.yaw, 0, 'YXZ');
+                camera.position.set(0, player.eyeHeight, 0);
+                userRig.position.set(player.position.x, player.currentFloorY, player.position.z);
+                showToast('Sesión VR finalizada');
+            });
+
+            // Postprocesado Bloom cinematográfico
+            if (typeof THREE.EffectComposer !== 'undefined' && typeof THREE.UnrealBloomPass !== 'undefined') {
+                composer = new THREE.EffectComposer(renderer);
+                const renderPass = new THREE.RenderPass(scene, camera);
+                composer.addPass(renderPass);
+
+                bloomPass = new THREE.UnrealBloomPass(
+                    new THREE.Vector2(window.innerWidth, window.innerHeight),
+                    0.42,
+                    0.65,
+                    0.82
+                );
+                bloomPass.enabled = !isAndroidOrMobile;
+                composer.addPass(bloomPass);
+            }
+
+            setupScreenCanvas();
+            buildTheaterArchitecture();
+            buildStadiumSeatingAndChairs();
+            populateAudience();
+            buildFirstPersonBodyAndHands();
+            buildScreenAndCurtains();
+            buildProjectionBoothAndBeam();
+            setupLighting();
+            setupControlsAndEvents();
+            applyGraphicsQuality(graphicsQualityMode, true);
+            userRig.position.set(player.position.x, player.currentFloorY, player.position.z);
+            camera.position.set(0, player.eyeHeight, 0);
+
+            window.addEventListener('resize', onWindowResize);
+
+            // Exponer referencias globales
+            window.scene = scene; window.camera = camera; window.renderer = renderer; window.composer = composer;
+            window.userRig = userRig; window.hand1 = hand1; window.hand2 = hand2; window.clock = clock;
+            window.screenMesh = screenMesh; window.controlPanelMesh = controlPanelMesh; window.seatsList = seatsList;
+            window.player = player; window.audienceMembers = audienceMembers; window.dustParticles = dustParticles;
+            window.updatePlayerMovement = updatePlayerMovement; window.updateInteractionRaycast = updateInteractionRaycast;
+            window.renderProceduralMovie = renderProceduralMovie; window.sitInSeat = sitInSeat;
+            window.setMoviePlaybackState = setMoviePlaybackState; window.toggleFlashlight = toggleFlashlight;
+            window.handleContextInteraction = handleContextInteraction; window.animate = animate;
+            window.openMenuOverlay = openMenuOverlay;
+            Object.defineProperty(window, 'isMoviePlaying', { get() { return isMoviePlaying; }, set(v) { isMoviePlaying = v; }, configurable: true });
+            Object.defineProperty(window, 'isInCinemaMode', { get() { return isInCinemaMode; }, set(v) { isInCinemaMode = v; }, configurable: true });
+            Object.defineProperty(window, 'isSeated', { get() { return isSeated; }, set(v) { isSeated = v; }, configurable: true });
+
+            renderer.setAnimationLoop(animate);
+        }
+
+        function setScreenTextureTarget(useRealVideo) {
+            if (!screenMesh || !screenMesh.material) return;
+            const targetTex = useRealVideo && videoTexture ? videoTexture : proceduralTexture;
+            if (screenMesh.material.map !== targetTex) {
+                screenMesh.material.map = targetTex;
+                screenMesh.material.needsUpdate = true;
+            }
+        }
+
+        function setupScreenCanvas() {
+            screenCanvas = document.createElement('canvas');
+            screenCanvas.width = 1280;
+            screenCanvas.height = 720;
+            screenCtx = screenCanvas.getContext('2d');
+
+            sampleCanvas = document.createElement('canvas');
+            sampleCanvas.width = 32;
+            sampleCanvas.height = 18;
+            sampleCtx = sampleCanvas.getContext('2d', { willReadFrequently: true });
+
+            proceduralTexture = new THREE.CanvasTexture(screenCanvas);
+            proceduralTexture.minFilter = THREE.LinearFilter;
+            proceduralTexture.magFilter = THREE.LinearFilter;
+
+            videoElement = document.getElementById('local-video-element');
+            videoTexture = new THREE.VideoTexture(videoElement);
+            videoTexture.minFilter = THREE.LinearFilter;
+            videoTexture.magFilter = THREE.LinearFilter;
+            videoTexture.format = THREE.RGBFormat;
+
+            const statusBadge = document.getElementById('video-status-badge');
+
+            function loadDemoStream(index) {
+                if (index >= DEMO_VIDEO_STREAMS.length) {
+                    isDemoVideoReady = false;
+                    if (statusBadge) statusBadge.textContent = 'Modo Procedural HD';
+                    setScreenTextureTarget(false);
+                    return;
+                }
+                isDemoVideoReady = false;
+                videoElement.src = DEMO_VIDEO_STREAMS[index];
+                videoElement.load();
+            }
+
+            videoElement.onloadeddata = () => {
+                isDemoVideoReady = true;
+                if (statusBadge) statusBadge.textContent = isMoviePlaying ? 'En vivo • HD 1080p' : 'Listo • Toma asiento';
+                if (isMoviePlaying) {
+                    setScreenTextureTarget(true);
+                    videoElement.play().catch(() => {});
+                } else {
+                    setScreenTextureTarget(false);
+                }
+            };
+
+            videoElement.onerror = () => {
+                if (currentMovieMode === 'demo_video') {
+                    demoStreamIndex++;
+                    loadDemoStream(demoStreamIndex);
+                }
+            };
+
+            loadDemoStream(0);
+        }
+
+        // ==========================================
+        // 4. ARQUITECTURA ORGÁNICA CURVA DE LA SALA
+        // ==========================================
+        function buildTheaterArchitecture() {
+            const carpetTex = createCarpetTexture();
+            const wallTex = createAcousticWallTexture();
+
+            const floorMat = new THREE.MeshStandardMaterial({
+                map: carpetTex,
+                roughness: 0.92,
+                metalness: 0.04
+            });
+
+            const wallMat = new THREE.MeshStandardMaterial({
+                map: wallTex,
+                roughness: 0.78,
+                metalness: 0.12
+            });
+
+            const ceilingMat = new THREE.MeshStandardMaterial({
+                color: 0x0b0c12,
+                roughness: 0.85,
+                metalness: 0.15
+            });
+
+            const darkTrimMat = new THREE.MeshStandardMaterial({
+                color: 0x151722,
+                roughness: 0.45,
+                metalness: 0.55
+            });
+
+            const warmGlowMat = new THREE.MeshStandardMaterial({
+                color: 0xffd28a,
+                emissive: 0xff9d3b,
+                emissiveIntensity: 1.4,
+                roughness: 0.3
+            });
+
+            // Suelo principal
+            const floorGeo = new THREE.PlaneGeometry(ROOM.width, ROOM.length);
+            const floor = new THREE.Mesh(floorGeo, floorMat);
+            floor.rotation.x = -Math.PI / 2;
+            floor.receiveShadow = true;
+            scene.add(floor);
+
+            // Paredes laterales con ondas acústicas suaves
+            const wallGeo = new THREE.PlaneGeometry(ROOM.length, ROOM.height, 48, 8);
+            const posAttr = wallGeo.attributes.position;
+            for (let i = 0; i < posAttr.count; i++) {
+                const x = posAttr.getX(i);
+                const wave = Math.sin(x * 1.15) * 0.14;
+                posAttr.setZ(i, wave);
+            }
+            wallGeo.computeVertexNormals();
+
+            const leftWall = new THREE.Mesh(wallGeo, wallMat);
+            leftWall.position.set(-ROOM.width / 2, ROOM.height / 2, 0);
+            leftWall.rotation.y = Math.PI / 2;
+            leftWall.receiveShadow = true;
+            scene.add(leftWall);
+
+            const rightWall = new THREE.Mesh(wallGeo, wallMat);
+            rightWall.position.set(ROOM.width / 2, ROOM.height / 2, 0);
+            rightWall.rotation.y = -Math.PI / 2;
+            rightWall.receiveShadow = true;
+            scene.add(rightWall);
+
+            // Pared frontal y trasera
+            const frontBackGeo = new THREE.PlaneGeometry(ROOM.width, ROOM.height);
+            const frontWall = new THREE.Mesh(frontBackGeo, ceilingMat);
+            frontWall.position.set(0, ROOM.height / 2, -ROOM.length / 2);
+            scene.add(frontWall);
+
+            const backWall = new THREE.Mesh(frontBackGeo, wallMat);
+            backWall.position.set(0, ROOM.height / 2, ROOM.length / 2);
+            backWall.rotation.y = Math.PI;
+            scene.add(backWall);
+
+            // Techo abovedado curvo
+            const archRadius = ROOM.width / 2;
+            const vaultGeo = new THREE.CylinderGeometry(archRadius, archRadius, ROOM.length, 32, 1, true, 0, Math.PI);
+            vaultGeo.rotateZ(Math.PI / 2);
+            vaultGeo.rotateY(Math.PI / 2);
+            const vaultCeiling = new THREE.Mesh(vaultGeo, ceilingMat);
+            vaultCeiling.position.set(0, ROOM.height - 2.2, 0);
+            vaultCeiling.material.side = THREE.BackSide;
+            scene.add(vaultCeiling);
+
+            // Arcos estructurales curvos con tiras LED cálidas
+            for (let z = -11; z <= 12; z += 4.6) {
+                const ribGeo = new THREE.TorusGeometry(archRadius - 0.18, 0.16, 12, 40, Math.PI);
+                const rib = new THREE.Mesh(ribGeo, darkTrimMat);
+                rib.position.set(0, ROOM.height - 2.2, z);
+                scene.add(rib);
+
+                const ledArchGeo = new THREE.TorusGeometry(archRadius - 0.35, 0.035, 8, 40, Math.PI);
+                const ledArch = new THREE.Mesh(ledArchGeo, warmGlowMat);
+                ledArch.position.set(0, ROOM.height - 2.2, z);
+                scene.add(ledArch);
+            }
+
+            // Columnas cilíndricas laterales y apliques Art-Déco
+            const colGeo = new THREE.CylinderGeometry(0.28, 0.32, ROOM.height - 2.0, 20);
+            const sconceBodyGeo = new THREE.CylinderGeometry(0.14, 0.08, 0.55, 16);
+            const sconceBulbGeo = new THREE.SphereGeometry(0.12, 16, 12);
+
+            for (let z = -9.5; z <= 10.5; z += 4.0) {
+                [-1, 1].forEach(side => {
+                    const xPos = side * (ROOM.width / 2 - 0.22);
+                    const col = new THREE.Mesh(colGeo, darkTrimMat);
+                    col.position.set(xPos, (ROOM.height - 2.0) / 2, z);
+                    col.castShadow = true;
+                    col.receiveShadow = true;
+                    scene.add(col);
+
+                    const sconceGroup = new THREE.Group();
+                    sconceGroup.position.set(xPos - side * 0.25, 3.6, z);
+
+                    const body = new THREE.Mesh(sconceBodyGeo, darkTrimMat);
+                    sconceGroup.add(body);
+
+                    const bulbMat = new THREE.MeshStandardMaterial({
+                        color: 0xffdfa8,
+                        emissive: 0xff9e3d,
+                        emissiveIntensity: 1.6
+                    });
+                    const bulb = new THREE.Mesh(sconceBulbGeo, bulbMat);
+                    bulb.position.y = 0.26;
+                    sconceGroup.add(bulb);
+
+                    const pointLight = new THREE.PointLight(0xff9e3d, 0.45, 9, 2);
+                    pointLight.position.set(-side * 0.35, 0.3, 0);
+                    sconceGroup.add(pointLight);
+
+                    wallSconces.push({ light: pointLight, mat: bulbMat });
+                    scene.add(sconceGroup);
+                });
+            }
+
+            // Escenario frontal con borde curvo envolvente
+            const stageShape = new THREE.Shape();
+            const sw = ROOM.width * 0.46;
+            stageShape.moveTo(-sw, 0);
+            stageShape.lineTo(sw, 0);
+            stageShape.quadraticCurveTo(sw * 0.7, 1.35, 0, 1.45);
+            stageShape.quadraticCurveTo(-sw * 0.7, 1.35, -sw, 0);
+
+            const stageGeo = new THREE.ExtrudeGeometry(stageShape, {
+                depth: 0.42,
+                bevelEnabled: true,
+                bevelSegments: 4,
+                steps: 1,
+                bevelSize: 0.08,
+                bevelThickness: 0.06
+            });
+            stageGeo.rotateX(Math.PI / 2);
+            const stageMesh = new THREE.Mesh(stageGeo, darkTrimMat);
+            stageMesh.position.set(0, 0.44, -ROOM.length / 2 + 1.4);
+            stageMesh.receiveShadow = true;
+            scene.add(stageMesh);
+
+            // Carteles luminosos de SALIDA
+            const exitTex = createExitSignTexture();
+            const exitMat = new THREE.MeshStandardMaterial({
+                map: exitTex,
+                emissiveMap: exitTex,
+                emissive: 0x10b981,
+                emissiveIntensity: 1.5
+            });
+            const exitGeo = new THREE.BoxGeometry(0.85, 0.32, 0.08);
+            [-8.2, 8.2].forEach(ex => {
+                const sign = new THREE.Mesh(exitGeo, exitMat);
+                sign.position.set(ex, 3.3, -ROOM.length / 2 + 0.15);
+                scene.add(sign);
+            });
+        }
+
+        // ==========================================
+        // 5. GRADAS ESCALONADAS Y BUTACAS ERGONÓMICAS
+        // ==========================================
+        function createRoundedRectShape(w, h, r) {
+            const shape = new THREE.Shape();
+            const x = -w / 2;
+            const y = -h / 2;
+            shape.moveTo(x + r, y);
+            shape.lineTo(x + w - r, y);
+            shape.quadraticCurveTo(x + w, y, x + w, y + r);
+            shape.lineTo(x + w, y + h - r);
+            shape.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+            shape.lineTo(x + r, y + h);
+            shape.quadraticCurveTo(x, y + h, x, y + h - r);
+            shape.lineTo(x, y + r);
+            shape.quadraticCurveTo(x, y, x + r, y);
+            return shape;
+        }
+
+        function buildStadiumSeatingAndChairs() {
+            const carpetMat = new THREE.MeshStandardMaterial({
+                map: createCarpetTexture(),
+                roughness: 0.92
+            });
+
+            const velvetMat = new THREE.MeshStandardMaterial({
+                map: createVelvetTexture(),
+                roughness: 0.85,
+                metalness: 0.05
+            });
+
+            const vipVelvetMat = new THREE.MeshStandardMaterial({
+                color: 0x7c162e,
+                map: createVelvetTexture(),
+                roughness: 0.78,
+                metalness: 0.08
+            });
+
+            const leatherMat = new THREE.MeshStandardMaterial({
+                color: 0x181920,
+                roughness: 0.42,
+                metalness: 0.25
+            });
+
+            const metalMat = new THREE.MeshStandardMaterial({
+                color: 0x262934,
+                roughness: 0.32,
+                metalness: 0.82
+            });
+
+            const stepLedMat = new THREE.MeshStandardMaterial({
+                color: 0xffb347,
+                emissive: 0xff8c1a,
+                emissiveIntensity: 1.8
+            });
+
+            // Geometrías esculpidas reutilizables para las 176 butacas
+            const seatCushionShape = createRoundedRectShape(0.56, 0.52, 0.14);
+            const seatCushionGeo = new THREE.ExtrudeGeometry(seatCushionShape, {
+                depth: 0.11,
+                bevelEnabled: true,
+                bevelSegments: 4,
+                steps: 1,
+                bevelSize: 0.035,
+                bevelThickness: 0.035
+            });
+            seatCushionGeo.rotateX(Math.PI / 2);
+
+            const backrestShape = createRoundedRectShape(0.56, 0.68, 0.16);
+            const backrestGeo = new THREE.ExtrudeGeometry(backrestShape, {
+                depth: 0.11,
+                bevelEnabled: true,
+                bevelSegments: 4,
+                steps: 1,
+                bevelSize: 0.04,
+                bevelThickness: 0.04
+            });
+
+            const headrestShape = createRoundedRectShape(0.36, 0.20, 0.08);
+            const headrestGeo = new THREE.ExtrudeGeometry(headrestShape, {
+                depth: 0.09,
+                bevelEnabled: true,
+                bevelSegments: 3,
+                steps: 1,
+                bevelSize: 0.025,
+                bevelThickness: 0.025
+            });
+
+            const armrestShape = createRoundedRectShape(0.10, 0.44, 0.045);
+            const armrestGeo = new THREE.ExtrudeGeometry(armrestShape, {
+                depth: 0.055,
+                bevelEnabled: true,
+                bevelSegments: 3,
+                steps: 1,
+                bevelSize: 0.02,
+                bevelThickness: 0.02
+            });
+            armrestGeo.rotateX(Math.PI / 2);
+
+            const pedestalGeo = new THREE.CylinderGeometry(0.065, 0.14, 0.40, 16);
+            const cupHolderGeo = new THREE.CylinderGeometry(0.045, 0.04, 0.06, 16);
+            const badgeGeo = new THREE.CylinderGeometry(0.11, 0.11, 0.02, 20);
+            badgeGeo.rotateZ(Math.PI / 2);
+
+            const rowLetters = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K'];
+            const seatsPerSide = 8;
+            const seatSpacing = 0.78;
+
+            for (let r = 0; r < ROOM.rows; r++) {
+                const rowY = r * ROOM.stepHeight;
+                const rowZ = ROOM.firstRowZ + r * ROOM.rowDepth;
+                const isVipRow = (r >= 5 && r <= 7);
+
+                // Plataforma de grada
+                if (r > 0) {
+                    const tierGeo = new THREE.BoxGeometry(ROOM.width - 0.4, rowY, ROOM.rowDepth + 0.02);
+                    const tier = new THREE.Mesh(tierGeo, carpetMat);
+                    tier.position.set(0, rowY / 2, rowZ);
+                    tier.receiveShadow = true;
+                    scene.add(tier);
+
+                    // Tiras LED de seguridad en bordes de pasillo
+                    [-ROOM.aisleHalfWidth - 0.05, ROOM.aisleHalfWidth + 0.05].forEach(lx => {
+                        const ledGeo = new THREE.CylinderGeometry(0.015, 0.015, ROOM.rowDepth - 0.12, 8);
+                        ledGeo.rotateX(Math.PI / 2);
+                        const led = new THREE.Mesh(ledGeo, stepLedMat);
+                        led.position.set(lx, rowY + 0.015, rowZ);
+                        scene.add(led);
+                    });
+                }
+
+                // Placa circular iluminada con letra de fila junto al pasillo
+                const badgeTex = createSeatNumberBadge(rowLetters[r], isVipRow);
+                const badgeMat = new THREE.MeshStandardMaterial({
+                    map: badgeTex,
+                    emissiveMap: badgeTex,
+                    emissive: isVipRow ? 0xf59e0b : 0xffffff,
+                    emissiveIntensity: 0.45
+                });
+                [-1, 1].forEach(side => {
+                    const badge = new THREE.Mesh(badgeGeo, badgeMat);
+                    badge.position.set(side * (ROOM.aisleHalfWidth + 0.12), rowY + 0.46, rowZ - 0.35);
+                    scene.add(badge);
+                });
+
+                // Butacas izquierda y derecha
+                [-1, 1].forEach(side => {
+                    for (let s = 0; s < seatsPerSide; s++) {
+                        const seatNum = side === -1 ? (seatsPerSide - s) : (seatsPerSide + s + 1);
+                        const seatX = side * (ROOM.aisleHalfWidth + 0.55 + s * seatSpacing);
+                        const seatZ = rowZ + 0.18;
+
+                        const chairGroup = new THREE.Group();
+                        chairGroup.position.set(seatX, rowY, seatZ);
+
+                        // Ligera rotación ergonómica hacia el centro de la pantalla
+                        const angleToScreen = Math.atan2(-seatX, Math.abs(ROOM.screenZ - seatZ)) * 0.42;
+                        chairGroup.rotation.y = angleToScreen;
+
+                        // Pedestal cilíndrico
+                        const pedestal = new THREE.Mesh(pedestalGeo, metalMat);
+                        pedestal.position.y = 0.20;
+                        chairGroup.add(pedestal);
+
+                        // Cojín asiento biselado
+                        const cushion = new THREE.Mesh(seatCushionGeo, isVipRow ? vipVelvetMat : velvetMat);
+                        cushion.position.set(0, 0.46, -0.02);
+                        cushion.castShadow = true;
+                        cushion.receiveShadow = true;
+                        chairGroup.add(cushion);
+
+                        // Respaldo anatómico reclinado
+                        const backrest = new THREE.Mesh(backrestGeo, isVipRow ? vipVelvetMat : velvetMat);
+                        backrest.position.set(0, 0.78, 0.22);
+                        backrest.rotation.x = -0.18;
+                        backrest.castShadow = true;
+                        backrest.receiveShadow = true;
+                        chairGroup.add(backrest);
+
+                        // Reposacabezas acolchado en cuero
+                        const headrest = new THREE.Mesh(headrestGeo, leatherMat);
+                        headrest.position.set(0, 1.14, 0.28);
+                        headrest.rotation.x = -0.14;
+                        chairGroup.add(headrest);
+
+                        // Reposabrazos curvos con portavasos
+                        [-0.31, 0.31].forEach(ax => {
+                            const arm = new THREE.Mesh(armrestGeo, leatherMat);
+                            arm.position.set(ax, 0.64, -0.02);
+                            chairGroup.add(arm);
+
+                            const cup = new THREE.Mesh(cupHolderGeo, metalMat);
+                            cup.position.set(ax, 0.65, -0.20);
+                            chairGroup.add(cup);
+                        });
+
+                        // Collider invisible para raycasting rápido
+                        const hitGeo = new THREE.BoxGeometry(0.68, 1.15, 0.68);
+                        const hitMat = new THREE.MeshBasicMaterial({ visible: false });
+                        const hitMesh = new THREE.Mesh(hitGeo, hitMat);
+                        hitMesh.position.set(0, 0.62, 0.04);
+
+                        const seatInfo = {
+                            type: 'seat',
+                            row: rowLetters[r],
+                            number: seatNum,
+                            isVip: isVipRow,
+                            occupied: false,
+                            worldPos: new THREE.Vector3(seatX, rowY, seatZ),
+                            yaw: angleToScreen
+                        };
+                        hitMesh.userData = seatInfo;
+                        chairGroup.add(hitMesh);
+                        seatsList.push(hitMesh);
+
+                        scene.add(chairGroup);
+                    }
+                });
+            }
+        }
+
+        // ==========================================
+        // 5B. PÚBLICO Y ESPECTADORES EN BUTACAS
+        // ==========================================
+        function createTorsoProfileGeometry() {
+            const points = [
+                new THREE.Vector2(0.01, -0.24),
+                new THREE.Vector2(0.145, -0.22),
+                new THREE.Vector2(0.135, -0.06),
+                new THREE.Vector2(0.155, 0.08),
+                new THREE.Vector2(0.175, 0.21),
+                new THREE.Vector2(0.075, 0.25),
+                new THREE.Vector2(0.01, 0.25)
+            ];
+            const geo = new THREE.LatheGeometry(points, 24);
+            geo.scale(1.16, 1.0, 0.76);
+            geo.computeVertexNormals();
+            return geo;
+        }
+
+        function populateAudience() {
+            const skinTones = [0xf2c29b, 0xe0a378, 0xc68658, 0x8d5524, 0xf7d3ba, 0xa86b43, 0xd89b72];
+            const clothColors = [0x1e293b, 0x312e81, 0x3f3f46, 0x14532d, 0x701a75, 0x1f2937, 0x4c1d95, 0x7f1d1d, 0x0f766e];
+            const accentColors = [0xe2e8f0, 0xf59e0b, 0x38bdf8, 0xf43f5e, 0xa3e635];
+            const hairColors = [0x111114, 0x2c1b12, 0x4a2e1b, 0x8c5a2b, 0x6b7280, 0x1e1b18, 0x9a3412];
+
+            const torsoGeo = createTorsoProfileGeometry();
+            const collarGeo = new THREE.TorusGeometry(0.078, 0.018, 12, 24);
+            collarGeo.rotateX(Math.PI / 2);
+
+            const neckGeo = new THREE.CylinderGeometry(0.048, 0.056, 0.11, 16);
+            const headGeo = new THREE.SphereGeometry(0.108, 28, 24);
+            headGeo.scale(0.92, 1.08, 0.98);
+
+            const noseGeo = new THREE.ConeGeometry(0.016, 0.042, 12);
+            noseGeo.rotateX(-Math.PI / 2.3);
+
+            const earGeo = new THREE.SphereGeometry(0.022, 12, 10);
+            earGeo.scale(0.45, 1.0, 0.72);
+
+            const eyeGeo = new THREE.SphereGeometry(0.013, 12, 10);
+            const browGeo = new THREE.BoxGeometry(0.028, 0.006, 0.008);
+
+            const shortHairGeo = new THREE.SphereGeometry(0.114, 24, 18, 0, Math.PI * 2, 0, Math.PI * 0.56);
+            shortHairGeo.scale(0.94, 1.08, 1.02);
+
+            const bunGeo = new THREE.SphereGeometry(0.048, 16, 14);
+            const longHairBackGeo = new THREE.CylinderGeometry(0.105, 0.125, 0.26, 20, 1, false, Math.PI * 0.65, Math.PI * 0.7);
+            const capCrownGeo = new THREE.SphereGeometry(0.116, 22, 16, 0, Math.PI * 2, 0, Math.PI * 0.5);
+            const capVisorGeo = new THREE.CylinderGeometry(0.11, 0.115, 0.012, 18, 1, false, -Math.PI * 0.35, Math.PI * 0.7);
+
+            const shoulderJointGeo = new THREE.SphereGeometry(0.054, 14, 12);
+            const upperArmGeo = new THREE.CylinderGeometry(0.046, 0.039, 0.23, 14);
+            const elbowJointGeo = new THREE.SphereGeometry(0.038, 12, 10);
+            const forearmGeo = new THREE.CylinderGeometry(0.037, 0.029, 0.22, 14);
+            const handGeo = new THREE.SphereGeometry(0.034, 14, 12);
+            handGeo.scale(0.85, 0.68, 1.15);
+
+            const thighGeo = new THREE.CylinderGeometry(0.068, 0.054, 0.36, 16);
+            const kneeGeo = new THREE.SphereGeometry(0.052, 14, 12);
+            const calfGeo = new THREE.CylinderGeometry(0.051, 0.038, 0.36, 16);
+            const shoeGeo = new THREE.BoxGeometry(0.088, 0.052, 0.19);
+            const shoeToeGeo = new THREE.SphereGeometry(0.044, 14, 10);
+            shoeToeGeo.scale(1.0, 0.65, 1.25);
+
+            const bucketGeo = new THREE.CylinderGeometry(0.064, 0.045, 0.15, 16);
+            const popcornTopGeo = new THREE.SphereGeometry(0.063, 14, 10);
+
+            const bucketMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.55 });
+            const popcornMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, roughness: 0.85 });
+            const pantsMat = new THREE.MeshStandardMaterial({ color: 0x11131a, roughness: 0.82 });
+            const shoeMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.45, metalness: 0.15 });
+            const eyeWhiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.2 });
+            const pupilMat = new THREE.MeshStandardMaterial({ color: 0x090a0f, roughness: 0.1 });
+
+            const reservedSeats = [
+                { row: 'B', number: 6 }, { row: 'B', number: 7 },
+                { row: 'C', number: 11 }, { row: 'C', number: 12 }, { row: 'C', number: 13 },
+                { row: 'D', number: 3 }, { row: 'D', number: 4 },
+                { row: 'E', number: 8 }, { row: 'E', number: 10 }, { row: 'E', number: 11 },
+                { row: 'F', number: 5 }, { row: 'F', number: 6 }, { row: 'F', number: 14 },
+                { row: 'G', number: 7 }, { row: 'G', number: 12 }, { row: 'G', number: 13 },
+                { row: 'H', number: 4 }, { row: 'H', number: 5 }, { row: 'H', number: 9 },
+                { row: 'I', number: 8 }, { row: 'I', number: 10 }, { row: 'I', number: 11 },
+                { row: 'J', number: 6 }, { row: 'J', number: 15 }
+            ];
+
+            reservedSeats.forEach((target, idx) => {
+                const seatMesh = seatsList.find(s => s.userData.row === target.row && s.userData.number === target.number);
+                if (!seatMesh) return;
+
+                const seat = seatMesh.userData;
+                seat.occupied = true;
+
+                const skinMat = new THREE.MeshStandardMaterial({
+                    color: skinTones[idx % skinTones.length],
+                    roughness: 0.62,
+                    metalness: 0.02
+                });
+                const clothMat = new THREE.MeshStandardMaterial({
+                    color: clothColors[(idx * 3) % clothColors.length],
+                    roughness: 0.78
+                });
+                const accentMat = new THREE.MeshStandardMaterial({
+                    color: accentColors[(idx * 2) % accentColors.length],
+                    roughness: 0.65
+                });
+                const hairMat = new THREE.MeshStandardMaterial({
+                    color: hairColors[(idx * 5) % hairColors.length],
+                    roughness: 0.72
+                });
+
+                const person = new THREE.Group();
+                person.position.copy(seat.worldPos);
+                person.rotation.y = seat.yaw;
+
+                const scaleY = 0.94 + (idx % 5) * 0.03;
+                const scaleXZ = 0.95 + (idx % 3) * 0.04;
+                person.scale.set(scaleXZ, scaleY, scaleXZ);
+
+                const torso = new THREE.Mesh(torsoGeo, clothMat);
+                torso.position.set(0, 0.77, 0.06);
+                torso.rotation.x = -0.15;
+                torso.castShadow = true;
+                torso.receiveShadow = true;
+                person.add(torso);
+
+                const collar = new THREE.Mesh(collarGeo, accentMat);
+                collar.position.set(0, 0.24, 0.01);
+                torso.add(collar);
+
+                const neck = new THREE.Mesh(neckGeo, skinMat);
+                neck.position.set(0, 1.04, 0.02);
+                neck.rotation.x = -0.06;
+                person.add(neck);
+
+                [-0.095, 0.095].forEach(lx => {
+                    const thigh = new THREE.Mesh(thighGeo, pantsMat);
+                    thigh.rotation.x = Math.PI / 2;
+                    thigh.position.set(lx, 0.54, -0.14);
+                    thigh.castShadow = true;
+                    person.add(thigh);
+
+                    const knee = new THREE.Mesh(kneeGeo, pantsMat);
+                    knee.position.set(lx, 0.54, -0.31);
+                    person.add(knee);
+
+                    const calf = new THREE.Mesh(calfGeo, pantsMat);
+                    calf.position.set(lx, 0.35, -0.31);
+                    calf.castShadow = true;
+                    person.add(calf);
+
+                    const shoe = new THREE.Mesh(shoeGeo, shoeMat);
+                    shoe.position.set(lx, 0.165, -0.35);
+                    person.add(shoe);
+
+                    const shoeToe = new THREE.Mesh(shoeToeGeo, shoeMat);
+                    shoeToe.position.set(lx, 0.16, -0.43);
+                    person.add(shoeToe);
+                });
+
+                let rightForearmPivot = null;
+                [-1, 1].forEach(side => {
+                    const ax = side * 0.205;
+                    const shoulder = new THREE.Mesh(shoulderJointGeo, clothMat);
+                    shoulder.position.set(ax, 0.96, 0.03);
+                    person.add(shoulder);
+
+                    const upperArm = new THREE.Mesh(upperArmGeo, clothMat);
+                    upperArm.position.set(ax + side * 0.035, 0.85, 0.01);
+                    upperArm.rotation.z = -side * 0.22;
+                    upperArm.rotation.x = 0.14;
+                    upperArm.castShadow = true;
+                    person.add(upperArm);
+
+                    const elbowPos = new THREE.Vector3(ax + side * 0.06, 0.74, -0.01);
+                    const elbow = new THREE.Mesh(elbowJointGeo, clothMat);
+                    elbow.position.copy(elbowPos);
+                    person.add(elbow);
+
+                    const forearmPivot = new THREE.Group();
+                    forearmPivot.position.copy(elbowPos);
+                    forearmPivot.rotation.x = 1.25;
+                    forearmPivot.rotation.z = side * 0.14;
+
+                    const forearm = new THREE.Mesh(forearmGeo, skinMat);
+                    forearm.position.set(0, -0.11, 0);
+                    forearmPivot.add(forearm);
+
+                    const hand = new THREE.Mesh(handGeo, skinMat);
+                    hand.position.set(0, -0.22, 0);
+                    forearmPivot.add(hand);
+
+                    person.add(forearmPivot);
+                    if (side === 1) rightForearmPivot = forearmPivot;
+                });
+
+                const headGroup = new THREE.Group();
+                headGroup.position.set(0, 1.15, 0.01);
+
+                const head = new THREE.Mesh(headGeo, skinMat);
+                head.castShadow = true;
+                headGroup.add(head);
+
+                const nose = new THREE.Mesh(noseGeo, skinMat);
+                nose.position.set(0, -0.005, -0.106);
+                headGroup.add(nose);
+
+                [-0.098, 0.098].forEach(ex => {
+                    const ear = new THREE.Mesh(earGeo, skinMat);
+                    ear.position.set(ex, -0.006, 0.005);
+                    headGroup.add(ear);
+                });
+
+                [-0.036, 0.036].forEach(eyeX => {
+                    const eye = new THREE.Mesh(eyeGeo, eyeWhiteMat);
+                    eye.position.set(eyeX, 0.014, -0.094);
+                    headGroup.add(eye);
+
+                    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.007, 8, 8), pupilMat);
+                    pupil.position.set(eyeX, 0.014, -0.104);
+                    headGroup.add(pupil);
+
+                    const brow = new THREE.Mesh(browGeo, hairMat);
+                    brow.position.set(eyeX, 0.032, -0.096);
+                    headGroup.add(brow);
+                });
+
+                const hairStyle = idx % 4;
+                if (hairStyle === 0) {
+                    const hair = new THREE.Mesh(shortHairGeo, hairMat);
+                    hair.rotation.x = -0.22;
+                    headGroup.add(hair);
+                } else if (hairStyle === 1) {
+                    const hair = new THREE.Mesh(shortHairGeo, hairMat);
+                    hair.rotation.x = -0.18;
+                    headGroup.add(hair);
+                    const bun = new THREE.Mesh(bunGeo, hairMat);
+                    bun.position.set(0, 0.065, 0.105);
+                    headGroup.add(bun);
+                } else if (hairStyle === 2) {
+                    const hair = new THREE.Mesh(shortHairGeo, hairMat);
+                    hair.rotation.x = -0.15;
+                    headGroup.add(hair);
+                    const longBack = new THREE.Mesh(longHairBackGeo, hairMat);
+                    longBack.position.set(0, -0.08, 0.015);
+                    headGroup.add(longBack);
+                } else {
+                    const cap = new THREE.Mesh(capCrownGeo, accentMat);
+                    cap.rotation.x = -0.12;
+                    headGroup.add(cap);
+                    const visor = new THREE.Mesh(capVisorGeo, accentMat);
+                    visor.position.set(0, 0.025, -0.065);
+                    visor.rotation.x = 0.12;
+                    headGroup.add(visor);
+                }
+
+                person.add(headGroup);
+
+                const hasPopcorn = (idx % 3 === 0);
+                if (hasPopcorn) {
+                    const bucket = new THREE.Mesh(bucketGeo, bucketMat);
+                    bucket.position.set(0.11, 0.64, -0.18);
+                    person.add(bucket);
+
+                    const corn = new THREE.Mesh(popcornTopGeo, popcornMat);
+                    corn.scale.set(1, 0.55, 1);
+                    corn.position.set(0.11, 0.72, -0.18);
+                    person.add(corn);
+                }
+
+                scene.add(person);
+                audienceMembers.push({
+                    group: person,
+                    head: headGroup,
+                    torso: torso,
+                    rightForearm: rightForearmPivot,
+                    hasPopcorn: hasPopcorn,
+                    phase: idx * 1.37
+                });
+            });
+        }
+
+        // ==========================================
+        // 5C. CUERPO Y MANOS EN PRIMERA PERSONA (FPS)
+        // ==========================================
+        function buildFirstPersonBodyAndHands() {
+            const group = new THREE.Group();
+
+            const skinMat = new THREE.MeshStandardMaterial({ color: 0xe6b08a, roughness: 0.58 });
+            const jacketMat = new THREE.MeshStandardMaterial({ color: 0x1e2433, roughness: 0.72 });
+            const shirtMat = new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.78 });
+            const pantsMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.82 });
+            const shoeMat = new THREE.MeshStandardMaterial({ color: 0x090a0f, roughness: 0.42, metalness: 0.2 });
+            const watchMat = new THREE.MeshStandardMaterial({ color: 0xd4af37, roughness: 0.25, metalness: 0.85 });
+
+            // Torso inferior visible al mirar hacia abajo
+            const chestGeo = createTorsoProfileGeometry();
+            const chest = new THREE.Mesh(chestGeo, jacketMat);
+            chest.position.set(0, -0.44, 0.04);
+            chest.scale.set(1.08, 1.05, 0.85);
+            group.add(chest);
+
+            const innerShirt = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.36, 16), shirtMat);
+            innerShirt.position.set(0, -0.36, -0.04);
+            group.add(innerShirt);
+
+            // Piernas y calzado articulados
+            const hipLeft = new THREE.Group();
+            hipLeft.position.set(-0.11, -0.66, 0.02);
+            const hipRight = new THREE.Group();
+            hipRight.position.set(0.11, -0.66, 0.02);
+
+            function buildLeg(hipPivot) {
+                const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.06, 0.42, 16), pantsMat);
+                thigh.position.set(0, -0.21, 0);
+                hipPivot.add(thigh);
+
+                const kneePivot = new THREE.Group();
+                kneePivot.position.set(0, -0.42, 0);
+                const kneeJoint = new THREE.Mesh(new THREE.SphereGeometry(0.058, 14, 12), pantsMat);
+                kneePivot.add(kneeJoint);
+
+                const calf = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.044, 0.42, 16), pantsMat);
+                calf.position.set(0, -0.21, 0);
+                kneePivot.add(calf);
+
+                const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.105, 0.065, 0.23), shoeMat);
+                shoe.position.set(0, -0.43, -0.05);
+                kneePivot.add(shoe);
+
+                const toe = new THREE.Mesh(new THREE.SphereGeometry(0.052, 14, 10), shoeMat);
+                toe.scale.set(1.0, 0.62, 1.3);
+                toe.position.set(0, -0.435, -0.15);
+                kneePivot.add(toe);
+
+                hipPivot.add(kneePivot);
+                group.add(hipPivot);
+                return { hip: hipPivot, knee: kneePivot };
+            }
+
+            const leftLeg = buildLeg(hipLeft);
+            const rightLeg = buildLeg(hipRight);
+
+            // Brazos y manos con 5 dedos articulados acoplados a la vista FPS
+            const handsRig = new THREE.Group();
+            camera.add(handsRig);
+
+            function buildArmAndHand(side) {
+                const armPivot = new THREE.Group();
+                armPivot.position.set(side * 0.24, -0.23, -0.14);
+
+                const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.054, 0.34, 16), jacketMat);
+                sleeve.rotation.x = Math.PI / 2.25;
+                sleeve.rotation.z = side * 0.18;
+                sleeve.position.set(-side * 0.03, -0.03, -0.14);
+                armPivot.add(sleeve);
+
+                const wrist = new THREE.Group();
+                wrist.position.set(-side * 0.06, -0.06, -0.31);
+                if (side === -1) {
+                    const watch = new THREE.Mesh(new THREE.CylinderGeometry(0.043, 0.043, 0.018, 16), watchMat);
+                    watch.rotation.x = Math.PI / 2;
+                    wrist.add(watch);
+                }
+
+                const palm = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.024, 0.082), skinMat);
+                palm.position.set(0, 0, -0.042);
+                wrist.add(palm);
+
+                const fingerPivots = [];
+                const fingerOffsets = [-0.026, -0.009, 0.009, 0.026];
+                const fingerLengths = [0.056, 0.064, 0.060, 0.048];
+                fingerOffsets.forEach((fx, i) => {
+                    const fPivot = new THREE.Group();
+                    fPivot.position.set(fx * side, 0.004, -0.082);
+                    const fMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.0085, fingerLengths[i], 10), skinMat);
+                    fMesh.rotation.x = Math.PI / 2;
+                    fMesh.position.set(0, 0, -fingerLengths[i] / 2);
+                    fPivot.add(fMesh);
+                    wrist.add(fPivot);
+                    fingerPivots.push(fPivot);
+                });
+
+                const thumbPivot = new THREE.Group();
+                thumbPivot.position.set(-side * 0.038, -0.004, -0.032);
+                thumbPivot.rotation.y = side * 0.55;
+                const thumbMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.0095, 0.048, 10), skinMat);
+                thumbMesh.rotation.x = Math.PI / 2;
+                thumbMesh.position.set(0, 0, -0.022);
+                thumbPivot.add(thumbMesh);
+                wrist.add(thumbPivot);
+
+                armPivot.add(wrist);
+                handsRig.add(armPivot);
+                return { armPivot, wrist, fingers: fingerPivots, thumb: thumbPivot };
+            }
+
+            const leftArm = buildArmAndHand(-1);
+            const rightArm = buildArmAndHand(1);
+
+            // Linterna física en la mano derecha
+            const torchGroup = new THREE.Group();
+            const torchBody = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.018, 0.016, 0.14, 14),
+                new THREE.MeshStandardMaterial({ color: 0x18181b, metalness: 0.85, roughness: 0.25 })
+            );
+            torchBody.rotation.x = Math.PI / 2;
+            torchGroup.add(torchBody);
+            const torchHead = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.024, 0.018, 0.032, 14),
+                new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xffb703, emissiveIntensity: 0.9 })
+            );
+            torchHead.rotation.x = Math.PI / 2;
+            torchHead.position.z = -0.075;
+            torchGroup.add(torchHead);
+            torchGroup.position.set(0, -0.018, -0.045);
+            torchGroup.visible = false;
+            rightArm.wrist.add(torchGroup);
+
+            scene.add(group);
+            fpBody = {
+                group,
+                leftLeg,
+                rightLeg,
+                handsRig,
+                leftArm,
+                rightArm,
+                torchMesh: torchGroup,
+                walkPhase: 0
+            };
+        }
+
+        // ==========================================
+        // 6. PANTALLA CURVA IMAX Y CORTINAS PLISADAS
+        // ==========================================
+        function buildScreenAndCurtains() {
+            const screenWidth = 16.4;
+            const screenHeight = 9.2;
+            const curveRadius = 26;
+            const arcAngle = screenWidth / curveRadius;
+
+            const screenGeo = new THREE.CylinderGeometry(
+                curveRadius, curveRadius, screenHeight,
+                48, 1, true,
+                Math.PI - arcAngle / 2, arcAngle
+            );
+            screenGeo.scale(-1, 1, 1);
+
+            const screenMat = new THREE.MeshBasicMaterial({
+                map: proceduralTexture,
+                side: THREE.FrontSide
+            });
+
+            screenMesh = new THREE.Mesh(screenGeo, screenMat);
+            screenMesh.position.set(0, 5.45, ROOM.screenZ + curveRadius);
+            scene.add(screenMesh);
+
+            const frameMat = new THREE.MeshStandardMaterial({
+                color: 0x07080b,
+                roughness: 0.85
+            });
+            const topValanceGeo = new THREE.CylinderGeometry(
+                curveRadius - 0.15, curveRadius - 0.15, 0.9,
+                48, 1, true,
+                Math.PI - (arcAngle + 0.12) / 2, arcAngle + 0.12
+            );
+            topValanceGeo.scale(-1, 1, 1);
+            const topValance = new THREE.Mesh(topValanceGeo, frameMat);
+            topValance.position.set(0, 10.25, ROOM.screenZ + curveRadius);
+            scene.add(topValance);
+
+            const curtainMat = new THREE.MeshStandardMaterial({
+                color: 0x450814,
+                map: createVelvetTexture(),
+                roughness: 0.9
+            });
+
+            [-1, 1].forEach(side => {
+                const curtainGroup = new THREE.Group();
+                const baseX = side * 8.95;
+                curtainGroup.position.set(baseX, 5.4, ROOM.screenZ + 0.35);
+
+                const pleatGeo = new THREE.CylinderGeometry(0.14, 0.14, 9.6, 12);
+                for (let p = 0; p < 10; p++) {
+                    const pleat = new THREE.Mesh(pleatGeo, curtainMat);
+                    pleat.position.set(side * (p * 0.18), 0, Math.sin(p * 0.9) * 0.08);
+                    curtainGroup.add(pleat);
+                }
+                scene.add(curtainGroup);
+            });
+        }
+
+        // ==========================================
+        // 7. CABINA DE PROYECCIÓN Y HAZ VOLUMÉTRICO
+        // ==========================================
+        function buildProjectionBoothAndBeam() {
+            const boothMat = new THREE.MeshStandardMaterial({
+                color: 0x101218,
+                roughness: 0.5,
+                metalness: 0.6
+            });
+
+            const windowFrame = new THREE.Mesh(new THREE.BoxGeometry(2.8, 1.2, 0.25), boothMat);
+            windowFrame.position.set(0, 8.6, ROOM.length / 2 - 0.12);
+            scene.add(windowFrame);
+
+            const lensMat = new THREE.MeshStandardMaterial({
+                color: 0xffffff,
+                emissive: 0xdbeafe,
+                emissiveIntensity: 2.5
+            });
+            const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 0.35, 24), lensMat);
+            lens.rotation.x = Math.PI / 2;
+            lens.position.set(0, 8.6, ROOM.length / 2 - 0.25);
+            scene.add(lens);
+
+            const beamLength = ROOM.length - 1.6;
+            const beamGeo = new THREE.CylinderGeometry(0.25, 7.6, beamLength, 32, 1, true);
+            beamGeo.rotateX(Math.PI / 2);
+
+            const beamMat = new THREE.MeshBasicMaterial({
+                color: 0xa5c8ff,
+                transparent: true,
+                opacity: 0.032,
+                blending: THREE.AdditiveBlending,
+                depthWrite: false,
+                side: THREE.DoubleSide
+            });
+
+            projectorBeamMesh = new THREE.Mesh(beamGeo, beamMat);
+            projectorBeamMesh.position.set(0, 7.05, 0.7);
+            scene.add(projectorBeamMesh);
+
+            const dustCount = 420;
+            const dustGeo = new THREE.BufferGeometry();
+            const dustPositions = new Float32Array(dustCount * 3);
+            for (let i = 0; i < dustCount; i++) {
+                dustPositions[i * 3] = (Math.random() - 0.5) * 14;
+                dustPositions[i * 3 + 1] = 2.0 + Math.random() * 7.5;
+                dustPositions[i * 3 + 2] = (Math.random() - 0.5) * 24;
+            }
+            dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPositions, 3));
+            const dustMat = new THREE.PointsMaterial({
+                color: 0xffe8c2,
+                size: 0.045,
+                transparent: true,
+                opacity: 0.38,
+                blending: THREE.AdditiveBlending
+            });
+            dustParticles = new THREE.Points(dustGeo, dustMat);
+            scene.add(dustParticles);
+
+            const panelGroup = new THREE.Group();
+            panelGroup.position.set(-ROOM.width / 2 + 0.35, 1.45, 7.2);
+            panelGroup.rotation.y = Math.PI / 2;
+
+            const box = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.55, 0.12), boothMat);
+            panelGroup.add(box);
+
+            const glowScreen = new THREE.Mesh(
+                new THREE.PlaneGeometry(0.62, 0.42),
+                new THREE.MeshBasicMaterial({ color: 0xe11d48 })
+            );
+            glowScreen.position.z = 0.065;
+            panelGroup.add(glowScreen);
+
+            box.userData = { type: 'panel' };
+            controlPanelMesh = box;
+            scene.add(panelGroup);
+        }
+
+        // ==========================================
+        // 8. ILUMINACIÓN DINÁMICA Y LINTERNA
+        // ==========================================
+        function setupLighting() {
+            const hemiLight = new THREE.HemisphereLight(0x283048, 0x1a0b10, 0.42);
+            scene.add(hemiLight);
+
+            screenLightMain = new THREE.PointLight(0x6495ed, 2.2, 34, 1.4);
+            screenLightMain.position.set(0, 5.5, ROOM.screenZ + 3.2);
+            scene.add(screenLightMain);
+
+            screenLightFill = new THREE.PointLight(0x4169e1, 1.1, 28, 1.6);
+            screenLightFill.position.set(0, 3.0, -4.0);
+            scene.add(screenLightFill);
+
+            flashlightSpot = new THREE.SpotLight(0xfff4d6, 0, 22, Math.PI / 6.5, 0.45, 1.2);
+            flashlightSpot.position.set(0.18, -0.15, -0.1);
+            flashlightSpot.target.position.set(0, -0.2, -5);
+            camera.add(flashlightSpot);
+            camera.add(flashlightSpot.target);
+
+            setRoomLightsLevel(20);
+        }
+
+        function setRoomLightsLevel(percent) {
+            const factor = percent / 100;
+            wallSconces.forEach(s => {
+                s.light.intensity = 0.12 + factor * 1.45;
+                s.mat.emissiveIntensity = 0.35 + factor * 1.85;
+            });
+
+            const textEl = document.getElementById('light-level-text');
+            if (textEl) {
+                let label = 'Ambiente';
+                if (percent === 0) label = 'Oscuridad Total';
+                else if (percent <= 25) label = 'Función';
+                else if (percent >= 85) label = 'Limpieza';
+                textEl.textContent = `${percent}% (${label})`;
+            }
+        }
+
+        function sampleDynamicScreenLighting(source) {
+            if (!sampleCtx || !screenLightMain) return;
+            try {
+                sampleCtx.drawImage(source, 0, 0, 32, 18);
+                const data = sampleCtx.getImageData(0, 0, 32, 18).data;
+                let r = 0, g = 0, b = 0, count = 0;
+                for (let i = 0; i < data.length; i += 16) {
+                    r += data[i];
+                    g += data[i + 1];
+                    b += data[i + 2];
+                    count++;
+                }
+                r = (r / count) / 255;
+                g = (g / count) / 255;
+                b = (b / count) / 255;
+
+                const lum = Math.max(0.18, (r * 0.299 + g * 0.587 + b * 0.114));
+                screenLightMain.color.setRGB(
+                    Math.min(1, r * 1.25 + 0.08),
+                    Math.min(1, g * 1.25 + 0.08),
+                    Math.min(1, b * 1.25 + 0.12)
+                );
+                screenLightMain.intensity = 0.9 + lum * 2.8;
+
+                if (screenLightFill) {
+                    screenLightFill.color.copy(screenLightMain.color);
+                    screenLightFill.intensity = 0.4 + lum * 1.2;
+                }
+                if (projectorBeamMesh) {
+                    projectorBeamMesh.material.color.copy(screenLightMain.color);
+                    projectorBeamMesh.material.opacity = 0.016 + lum * 0.032;
+                }
+            } catch (e) {}
+        }
+
+        // ==========================================
+        // 9. RENDERIZADO DE PANTALLA Y CONTROL DE VIDEO
+        // ==========================================
+        function setMoviePlaybackState(shouldPlay, silent = false) {
+            isMoviePlaying = shouldPlay;
+            const icon = document.getElementById('play-pause-icon');
+            const label = document.getElementById('play-pause-label');
+            const statusBadge = document.getElementById('video-status-badge');
+
+            if (videoElement && (currentMovieMode === 'demo_video' || currentMovieMode === 'custom')) {
+                if (isMoviePlaying && isDemoVideoReady) {
+                    setScreenTextureTarget(true);
+                    videoElement.play().catch(() => {});
+                } else {
+                    videoElement.pause();
+                }
+            }
+
+            if (statusBadge && isDemoVideoReady) {
+                statusBadge.textContent = isMoviePlaying ? 'En vivo • HD 1080p' : 'En espera • Toma asiento';
+            }
+
+            if (icon && label) {
+                icon.textContent = isMoviePlaying ? '⏸' : '▶️';
+                label.textContent = isMoviePlaying ? 'Pausar Película' : 'Iniciar Película';
+            }
+
+            if (!silent) {
+                showToast(isMoviePlaying ? '▶️ Función iniciada' : '⏸ Función en pausa');
+            }
+        }
+
+        function renderProceduralMovie(dt) {
+            const usingRealVideo = (currentMovieMode === 'demo_video' || currentMovieMode === 'custom') && videoElement && isDemoVideoReady;
+
+            if (!isMoviePlaying && !isSeated && (!videoElement || videoElement.currentTime < 0.15)) {
+                setScreenTextureTarget(false);
+                const w = screenCanvas.width;
+                const h = screenCanvas.height;
+                const bg = screenCtx.createRadialGradient(w * 0.5, h * 0.5, 40, w * 0.5, h * 0.5, w * 0.65);
+                bg.addColorStop(0, '#1e1b2e');
+                bg.addColorStop(0.6, '#0d0e17');
+                bg.addColorStop(1, '#050508');
+                screenCtx.fillStyle = bg;
+                screenCtx.fillRect(0, 0, w, h);
+
+                screenCtx.strokeStyle = 'rgba(245, 158, 11, 0.35)';
+                screenCtx.lineWidth = 3;
+                screenCtx.strokeRect(90, 80, w - 180, h - 160);
+
+                screenCtx.fillStyle = '#fbbf24';
+                screenCtx.font = '600 22px Inter, sans-serif';
+                screenCtx.textAlign = 'center';
+                screenCtx.fillText('GRAN CINE IMPERIAL 3D • PROYECCIÓN DIGITAL', w / 2, h / 2 - 48);
+
+                screenCtx.fillStyle = '#f8fafc';
+                screenCtx.font = 'bold 46px Inter, sans-serif';
+                screenCtx.fillText('Toma asiento para comenzar la película', w / 2, h / 2 + 12);
+
+                screenCtx.fillStyle = '#94a3b8';
+                screenCtx.font = '400 22px Inter, sans-serif';
+                screenCtx.fillText('Acércate a cualquier butaca y presiona [E] o toca Sentarse', w / 2, h / 2 + 64);
+
+                proceduralTexture.needsUpdate = true;
+                sampleDynamicScreenLighting(screenCanvas);
+                return;
+            }
+
+            if (usingRealVideo) {
+                setScreenTextureTarget(true);
+                if (videoElement.readyState >= videoElement.HAVE_CURRENT_DATA) {
+                    videoTexture.needsUpdate = true;
+                    sampleDynamicScreenLighting(videoElement);
+                }
+                updateVideoTransportUI();
+                return;
+            }
+
+            setScreenTextureTarget(false);
+            if (!isMoviePlaying) return;
+
+            movieTime += dt;
+            const w = screenCanvas.width;
+            const h = screenCanvas.height;
+
+            if (currentMovieMode === 'cyberpunk') {
+                const sky = screenCtx.createLinearGradient(0, 0, 0, h * 0.62);
+                sky.addColorStop(0, '#090418');
+                sky.addColorStop(0.6, '#2e0b4e');
+                sky.addColorStop(1, '#ff2a85');
+                screenCtx.fillStyle = sky;
+                screenCtx.fillRect(0, 0, w, h);
+
+                const sunGrad = screenCtx.createLinearGradient(0, h * 0.22, 0, h * 0.62);
+                sunGrad.addColorStop(0, '#fde047');
+                sunGrad.addColorStop(1, '#f43f5e');
+                screenCtx.fillStyle = sunGrad;
+                screenCtx.beginPath();
+                screenCtx.arc(w / 2, h * 0.56, 150, Math.PI, 0);
+                screenCtx.fill();
+
+                screenCtx.fillStyle = '#070510';
+                screenCtx.fillRect(0, h * 0.56, w, h * 0.44);
+
+                screenCtx.strokeStyle = '#22d3ee';
+                screenCtx.lineWidth = 2;
+                const horizonY = h * 0.56;
+                for (let i = -12; i <= 12; i++) {
+                    screenCtx.beginPath();
+                    screenCtx.moveTo(w / 2 + i * 35, horizonY);
+                    screenCtx.lineTo(w / 2 + i * 160, h);
+                    screenCtx.stroke();
+                }
+                const scroll = (movieTime * 120) % 45;
+                for (let y = horizonY + scroll; y < h; y += 45) {
+                    screenCtx.beginPath();
+                    screenCtx.moveTo(0, y);
+                    screenCtx.lineTo(w, y);
+                    screenCtx.stroke();
+                }
+            } else if (currentMovieMode === 'countdown') {
+                screenCtx.fillStyle = '#1c1917';
+                screenCtx.fillRect(0, 0, w, h);
+
+                const num = 10 - (Math.floor(movieTime) % 10);
+                const sweep = (movieTime % 1) * Math.PI * 2;
+
+                screenCtx.strokeStyle = 'rgba(245, 245, 244, 0.7)';
+                screenCtx.lineWidth = 6;
+                screenCtx.beginPath();
+                screenCtx.arc(w / 2, h / 2, 220, 0, Math.PI * 2);
+                screenCtx.stroke();
+
+                screenCtx.fillStyle = 'rgba(255,255,255,0.14)';
+                screenCtx.beginPath();
+                screenCtx.moveTo(w / 2, h / 2);
+                screenCtx.arc(w / 2, h / 2, 220, -Math.PI / 2, -Math.PI / 2 + sweep);
+                screenCtx.closePath();
+                screenCtx.fill();
+
+                screenCtx.fillStyle = '#fafaf9';
+                screenCtx.font = 'bold 180px monospace';
+                screenCtx.textAlign = 'center';
+                screenCtx.textBaseline = 'middle';
+                screenCtx.fillText(String(num), w / 2, h / 2 + 8);
+            } else {
+                const bg = screenCtx.createRadialGradient(w * 0.5, h * 0.45, 30, w * 0.5, h * 0.5, w * 0.7);
+                bg.addColorStop(0, '#1e3a8a');
+                bg.addColorStop(0.5, '#0f172a');
+                bg.addColorStop(1, '#020617');
+                screenCtx.fillStyle = bg;
+                screenCtx.fillRect(0, 0, w, h);
+
+                for (let i = 0; i < 90; i++) {
+                    const sx = ((i * 197 + movieTime * (18 + (i % 5) * 9)) % w);
+                    const sy = (i * 89) % h;
+                    screenCtx.fillStyle = i % 3 === 0 ? '#93c5fd' : '#ffffff';
+                    screenCtx.fillRect(sx, sy, 2.5, 2.5);
+                }
+
+                const planetX = w * 0.5 + Math.sin(movieTime * 0.25) * 90;
+                const planetY = h * 0.48 + Math.cos(movieTime * 0.2) * 25;
+                const pGrad = screenCtx.createRadialGradient(planetX - 55, planetY - 55, 20, planetX, planetY, 175);
+                pGrad.addColorStop(0, '#38bdf8');
+                pGrad.addColorStop(0.55, '#1d4ed8');
+                pGrad.addColorStop(1, '#090d16');
+                screenCtx.fillStyle = pGrad;
+                screenCtx.beginPath();
+                screenCtx.arc(planetX, planetY, 170, 0, Math.PI * 2);
+                screenCtx.fill();
+
+                screenCtx.strokeStyle = 'rgba(186, 230, 253, 0.55)';
+                screenCtx.lineWidth = 14;
+                screenCtx.beginPath();
+                screenCtx.ellipse(planetX, planetY, 290, 54, -0.22, 0, Math.PI * 2);
+                screenCtx.stroke();
+            }
+
+            proceduralTexture.needsUpdate = true;
+            sampleDynamicScreenLighting(screenCanvas);
+        }
+
+        function formatVideoTime(sec) {
+            if (!isFinite(sec) || sec < 0) return '00:00';
+            const m = Math.floor(sec / 60);
+            const s = Math.floor(sec % 60);
+            return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+        }
+
+        function updateVideoTransportUI() {
+            if (!videoElement) return;
+            const curEl = document.getElementById('video-time-current');
+            const durEl = document.getElementById('video-time-duration');
+            const slider = document.getElementById('video-seek-slider');
+
+            if (curEl) curEl.textContent = formatVideoTime(videoElement.currentTime);
+            if (durEl) durEl.textContent = formatVideoTime(videoElement.duration);
+            if (slider && isFinite(videoElement.duration) && videoElement.duration > 0) {
+                slider.value = (videoElement.currentTime / videoElement.duration) * 100;
+            }
+        }
+
+        function toggleVideoMute(forceUnmute = null) {
+            if (!videoElement) return;
+            if (forceUnmute === true) videoElement.muted = false;
+            else if (forceUnmute === false) videoElement.muted = true;
+            else videoElement.muted = !videoElement.muted;
+
+            const icon = document.getElementById('audio-icon');
+            const label = document.getElementById('audio-label');
+            if (icon && label) {
+                icon.textContent = videoElement.muted ? '🔇' : '🔊';
+                label.textContent = videoElement.muted ? 'Silenciado' : 'Con Audio';
+            }
+        }
+
+        // ==========================================
+        // 10. MOVIMIENTO FPS, FÍSICA DE GRADAS Y BUTACAS
+        // ==========================================
+        function getFloorHeightAt(x, z) {
+            const firstTierStartZ = ROOM.firstRowZ - ROOM.rowDepth * 0.5;
+            if (z < firstTierStartZ) return 0;
+
+            const relZ = z - firstTierStartZ;
+            const rowIndex = Math.min(ROOM.rows - 1, Math.max(0, Math.floor(relZ / ROOM.rowDepth)));
+            return rowIndex * ROOM.stepHeight;
+        }
+
+        function updatePlayerMovement(dt) {
+            const isXRPresenting = !!(renderer && renderer.xr && renderer.xr.isPresenting);
+
+            // Soporte Gamepad físico
+            const gamepads = navigator.getGamepads ? navigator.getGamepads() : [];
+            const gp = gamepads && gamepads[0];
+            let gpMoveX = 0, gpMoveY = 0, gpLookX = 0, gpLookY = 0;
+            if (gp) {
+                const dead = 0.16;
+                gpMoveX = Math.abs(gp.axes[0]) > dead ? gp.axes[0] : 0;
+                gpMoveY = Math.abs(gp.axes[1]) > dead ? gp.axes[1] : 0;
+                gpLookX = Math.abs(gp.axes[2]) > dead ? gp.axes[2] : 0;
+                gpLookY = Math.abs(gp.axes[3]) > dead ? gp.axes[3] : 0;
+
+                const btnA = gp.buttons[0] && gp.buttons[0].pressed;
+                const btnX = gp.buttons[2] && gp.buttons[2].pressed;
+                const btnStart = gp.buttons[9] && gp.buttons[9].pressed;
+                if (btnA && !prevGamepadButtons[0]) handleContextInteraction();
+                if (btnX && !prevGamepadButtons[2]) toggleFlashlight();
+                if (btnStart && !prevGamepadButtons[9]) openMenuOverlay();
+                prevGamepadButtons = [btnA, false, btnX, false, false, false, false, false, false, btnStart];
+            }
+
+            // Rotación de cámara/rig por joystick virtual o gamepad
+            const lookInputX = joyLook.x + gpLookX;
+            const lookInputY = joyLook.y + gpLookY;
+            if (Math.abs(lookInputX) > 0.01 || Math.abs(lookInputY) > 0.01) {
+                player.yaw -= lookInputX * 2.1 * dt;
+                if (!isXRPresenting) {
+                    player.pitch = Math.max(-1.35, Math.min(1.35, player.pitch - lookInputY * 1.65 * dt));
+                }
+            }
+
+            if (isXRPresenting) {
+                userRig.rotation.y = player.yaw;
+            } else {
+                userRig.rotation.y = 0;
+                camera.rotation.y = player.yaw;
+                camera.rotation.x = player.pitch;
+            }
+
+            if (isSeated && currentSeatData) {
+                const targetX = currentSeatData.worldPos.x;
+                const targetY = currentSeatData.worldPos.y;
+                const targetZ = currentSeatData.worldPos.z - 0.06;
+                const target = new THREE.Vector3(targetX, targetY, targetZ);
+                userRig.position.lerp(target, Math.min(1, dt * 10));
+                if (!isXRPresenting) {
+                    camera.position.set(0, player.seatedEyeHeight, 0);
+                }
+                updateFirstPersonBody(dt, 0, true, isXRPresenting);
+                return;
+            }
+
+            // Dirección de desplazamiento (Teclado + Joystick + Impulso al caminar con el teléfono)
+            let forward = 0;
+            let strafe = 0;
+            if (keys.KeyW || keys.ArrowUp) forward += 1;
+            if (keys.KeyS || keys.ArrowDown) forward -= 1;
+            if (keys.KeyD || keys.ArrowRight) strafe += 1;
+            if (keys.KeyA || keys.ArrowLeft) strafe -= 1;
+
+            forward += (-joyMove.y - gpMoveY) + phoneForwardImpulse;
+            strafe += (joyMove.x + gpMoveX);
+
+            // Decaimiento suave del impulso de pasos del teléfono
+            phoneForwardImpulse = Math.max(0, phoneForwardImpulse - dt * 2.4);
+
+            const mag = Math.hypot(forward, strafe);
+            if (mag > 1) {
+                forward /= mag;
+                strafe /= mag;
+            }
+
+            const isSprinting = keys.ShiftLeft || keys.ShiftRight || mag > 0.92;
+            const speed = isSprinting ? player.sprintSpeed : player.walkSpeed;
+
+            const sinYaw = Math.sin(player.yaw);
+            const cosYaw = Math.cos(player.yaw);
+
+            const moveX = (-sinYaw * forward + cosYaw * strafe) * speed * dt;
+            const moveZ = (-cosYaw * forward - sinYaw * strafe) * speed * dt;
+
+            const nextX = Math.max(-ROOM.width / 2 + 0.75, Math.min(ROOM.width / 2 - 0.75, player.position.x + moveX));
+            const nextZ = Math.max(-ROOM.length / 2 + 2.2, Math.min(ROOM.length / 2 - 0.85, player.position.z + moveZ));
+
+            player.position.x = nextX;
+            player.position.z = nextZ;
+
+            const targetFloorY = getFloorHeightAt(player.position.x, player.position.z);
+            player.currentFloorY = THREE.MathUtils.lerp(player.currentFloorY, targetFloorY, Math.min(1, dt * 14));
+
+            if (mag > 0.08) {
+                player.headBobTimer += dt * (isSprinting ? 13 : 9);
+            } else {
+                player.headBobTimer = 0;
+            }
+            const bobOffset = (!isXRPresenting && mag > 0.08) ? Math.sin(player.headBobTimer) * 0.032 : 0;
+
+            userRig.position.set(player.position.x, player.currentFloorY, player.position.z);
+            if (!isXRPresenting) {
+                camera.position.set(0, player.eyeHeight + bobOffset, 0);
+            }
+            updateFirstPersonBody(dt, mag, false, isXRPresenting);
+        }
+
+        function updateFirstPersonBody(dt, moveMag, seatedState, isXRPresenting) {
+            if (!fpBody) return;
+
+            const camWorld = new THREE.Vector3();
+            camera.getWorldPosition(camWorld);
+
+            fpBody.group.position.set(
+                camWorld.x,
+                camWorld.y - (seatedState ? 0.34 : 0.44),
+                camWorld.z
+            );
+            fpBody.group.rotation.y = player.yaw;
+
+            // Ocultar manos FPS estáticas si está activo el tracking real de webcam o VR
+            const hideStaticHands = isXRPresenting || webcamTrackingActive;
+            fpBody.handsRig.visible = !hideStaticHands;
+
+            if (seatedState) {
+                fpBody.leftLeg.hip.rotation.x = THREE.MathUtils.lerp(fpBody.leftLeg.hip.rotation.x, 1.48, dt * 10);
+                fpBody.rightLeg.hip.rotation.x = THREE.MathUtils.lerp(fpBody.rightLeg.hip.rotation.x, 1.48, dt * 10);
+                fpBody.leftLeg.knee.rotation.x = THREE.MathUtils.lerp(fpBody.leftLeg.knee.rotation.x, -1.45, dt * 10);
+                fpBody.rightLeg.knee.rotation.x = THREE.MathUtils.lerp(fpBody.rightLeg.knee.rotation.x, -1.45, dt * 10);
+            } else if (moveMag > 0.05) {
+                fpBody.walkPhase += dt * 10.5 * Math.max(0.5, moveMag);
+                const swing = Math.sin(fpBody.walkPhase) * 0.55;
+                fpBody.leftLeg.hip.rotation.x = swing;
+                fpBody.rightLeg.hip.rotation.x = -swing;
+                fpBody.leftLeg.knee.rotation.x = Math.min(0, -Math.cos(fpBody.walkPhase) * 0.48 - 0.15);
+                fpBody.rightLeg.knee.rotation.x = Math.min(0, Math.cos(fpBody.walkPhase) * 0.48 - 0.15);
+            } else {
+                fpBody.leftLeg.hip.rotation.x = THREE.MathUtils.lerp(fpBody.leftLeg.hip.rotation.x, 0, dt * 10);
+                fpBody.rightLeg.hip.rotation.x = THREE.MathUtils.lerp(fpBody.rightLeg.hip.rotation.x, 0, dt * 10);
+                fpBody.leftLeg.knee.rotation.x = THREE.MathUtils.lerp(fpBody.leftLeg.knee.rotation.x, 0, dt * 10);
+                fpBody.rightLeg.knee.rotation.x = THREE.MathUtils.lerp(fpBody.rightLeg.knee.rotation.x, 0, dt * 10);
+            }
+
+            if (!hideStaticHands) {
+                const t = clock.getElapsedTime();
+                const walkSway = moveMag > 0.05 ? Math.sin(fpBody.walkPhase) * 0.035 : Math.sin(t * 1.6) * 0.006;
+                const walkBob = moveMag > 0.05 ? Math.abs(Math.cos(fpBody.walkPhase)) * 0.018 : Math.cos(t * 1.6) * 0.004;
+                const lookDownLift = Math.max(0, -player.pitch) * 0.08;
+
+                fpBody.leftArm.armPivot.position.y = -0.22 + walkBob + lookDownLift;
+                fpBody.leftArm.armPivot.position.z = -0.14 + walkSway;
+
+                fpBody.rightArm.armPivot.position.y = -0.22 + walkBob + lookDownLift + (flashlightOn ? 0.05 : 0);
+                fpBody.rightArm.armPivot.position.z = -0.14 - walkSway;
+
+                if (fpBody.torchMesh) {
+                    fpBody.torchMesh.visible = flashlightOn;
+                }
+
+                const applyFingerPose = (arm, curls, thumbCurl) => {
+                    arm.fingers.forEach((f, idx) => {
+                        f.rotation.x = THREE.MathUtils.lerp(f.rotation.x, -curls[idx], dt * 14);
+                    });
+                    arm.thumb.rotation.z = THREE.MathUtils.lerp(arm.thumb.rotation.z, thumbCurl, dt * 14);
+                };
+
+                applyFingerPose(fpBody.leftArm, [0.32, 0.36, 0.4, 0.44], 0.25);
+                if (flashlightOn) {
+                    applyFingerPose(fpBody.rightArm, [1.15, 1.15, 1.15, 1.15], -0.65);
+                } else {
+                    applyFingerPose(fpBody.rightArm, [0.32, 0.36, 0.4, 0.44], -0.25);
+                }
+            }
+        }
+
+        function sitInSeat(seat) {
+            if (seat.occupied) {
+                showToast(`🚫 La butaca ${seat.row}-${seat.number} está ocupada por otro espectador`);
+                return;
+            }
+            isSeated = true;
+            currentSeatData = seat;
+            player.yaw = seat.yaw;
+            player.pitch = 0.08;
+
+            const hudStatus = document.getElementById('hud-seat-status');
+            if (hudStatus) {
+                hudStatus.textContent = `Sentado • Fila ${seat.row}, Butaca ${seat.number}${seat.isVip ? ' (VIP)' : ''}`;
+            }
+
+            toggleVideoMute(true);
+            setMoviePlaybackState(true, true);
+            showToast(`🎬 Sentado en Fila ${seat.row}, Butaca ${seat.number} • Reproduciendo`);
+        }
+
+        function standUpFromSeat() {
+            if (!isSeated) return;
+            isSeated = false;
+            if (currentSeatData) {
+                player.position.z = currentSeatData.worldPos.z - 0.42;
+                player.currentFloorY = getFloorHeightAt(player.position.x, player.position.z);
+                userRig.position.set(player.position.x, player.currentFloorY, player.position.z);
+                if (!(renderer && renderer.xr && renderer.xr.isPresenting)) {
+                    camera.position.set(0, player.eyeHeight, 0);
+                }
+            }
+            currentSeatData = null;
+
+            if (isMoviePlaying) {
+                setMoviePlaybackState(false, true);
+            }
+
+            const hudStatus = document.getElementById('hud-seat-status');
+            if (hudStatus) {
+                hudStatus.textContent = 'De pie • Sala';
+            }
+            showToast('⏸ De pie • Película en pausa');
+        }
+
+        function findNearestSeat(maxDist = 2.1) {
+            let best = null;
+            let bestD = maxDist;
+            const camWorld = new THREE.Vector3();
+            camera.getWorldPosition(camWorld);
+            for (const sMesh of seatsList) {
+                const d = camWorld.distanceTo(sMesh.userData.worldPos);
+                if (d < bestD) {
+                    bestD = d;
+                    best = sMesh.userData;
+                }
+            }
+            return best;
+        }
+
+        function updateInteractionRaycast() {
+            const crosshair = document.getElementById('crosshair');
+            const promptEl = document.getElementById('interaction-prompt');
+            const promptText = document.getElementById('interaction-text');
+            const touchBtn = document.getElementById('btn-touch-interact');
+            const touchLabel = document.getElementById('btn-touch-interact-label');
+
+            if (!isInCinemaMode) {
+                promptEl.classList.add('hidden');
+                touchBtn.classList.add('hidden');
+                return;
+            }
+
+            if (isSeated) {
+                hoveredInteractable = { type: 'stand' };
+                crosshair.classList.remove('interactive');
+                promptText.textContent = 'Levantarse de la butaca';
+                promptEl.classList.remove('hidden');
+                touchLabel.textContent = 'Levantarse';
+                touchBtn.classList.remove('hidden');
+                return;
+            }
+
+            raycaster.setFromCamera(centerNDC, camera);
+            const targets = controlPanelMesh ? [...seatsList, controlPanelMesh] : seatsList;
+            const hits = raycaster.intersectObjects(targets, false);
+
+            if (hits.length > 0 && hits[0].distance <= 3.1) {
+                hoveredInteractable = hits[0].object.userData;
+                crosshair.classList.add('interactive');
+                if (hoveredInteractable.type === 'panel') {
+                    promptText.textContent = 'Abrir Panel de Cabina';
+                    touchLabel.textContent = 'Panel Cabina';
+                } else if (hoveredInteractable.occupied) {
+                    promptText.textContent = `Butaca ocupada (Fila ${hoveredInteractable.row}, ${hoveredInteractable.number})`;
+                    touchLabel.textContent = 'Ocupada';
+                } else {
+                    promptText.textContent = `Sentarse (Fila ${hoveredInteractable.row}, Butaca ${hoveredInteractable.number})`;
+                    touchLabel.textContent = `Sentarse (${hoveredInteractable.row}-${hoveredInteractable.number})`;
+                }
+                promptEl.classList.remove('hidden');
+                touchBtn.classList.remove('hidden');
+                return;
+            }
+
+            const nearbySeat = findNearestSeat(1.85);
+            if (nearbySeat && !nearbySeat.occupied) {
+                hoveredInteractable = nearbySeat;
+                crosshair.classList.remove('interactive');
+                promptText.textContent = `Sentarse (Fila ${nearbySeat.row}, Butaca ${nearbySeat.number})`;
+                promptEl.classList.remove('hidden');
+                touchLabel.textContent = `Sentarse (${nearbySeat.row}-${nearbySeat.number})`;
+                touchBtn.classList.remove('hidden');
+            } else {
+                hoveredInteractable = null;
+                crosshair.classList.remove('interactive');
+                promptEl.classList.add('hidden');
+                touchBtn.classList.add('hidden');
+            }
+        }
+
+        function handleContextInteraction() {
+            if (isSeated) {
+                standUpFromSeat();
+                return;
+            }
+            if (!hoveredInteractable) return;
+            if (hoveredInteractable.type === 'seat') {
+                sitInSeat(hoveredInteractable);
+            } else if (hoveredInteractable.type === 'panel') {
+                openMenuOverlay();
+            }
+        }
+
+        // ==========================================
+        // 11. EVENTOS DE INTERFAZ, TECLADO Y JOYSTICKS
+        // ==========================================
+        function toggleFlashlight() {
+            flashlightOn = !flashlightOn;
+            if (flashlightSpot) {
+                flashlightSpot.intensity = flashlightOn ? 3.2 : 0;
+            }
+            const btnMenu = document.getElementById('btn-flashlight-menu');
+            if (btnMenu) {
+                btnMenu.textContent = flashlightOn ? 'Encendida (Tecla F)' : 'Apagada (Tecla F)';
+            }
+            showToast(flashlightOn ? '🔦 Linterna encendida' : '🔦 Linterna apagada');
+        }
+
+        function togglePlayPauseMovie() {
+            setMoviePlaybackState(!isMoviePlaying, false);
+        }
+
+        function enterCinemaMode(usePointerLock = true) {
+            const menuOverlay = document.getElementById('menu-overlay');
+            const crosshair = document.getElementById('crosshair');
+            const liveHud = document.getElementById('live-hud');
+            const virtualControls = document.getElementById('virtual-controls');
+            const btnEnterText = document.getElementById('btn-enter-text');
+
+            isInCinemaMode = true;
+            menuOverlay.classList.add('hidden');
+            crosshair.classList.remove('hidden');
+            liveHud.classList.remove('hidden');
+            virtualControls.classList.remove('hidden');
+            btnEnterText.textContent = 'Continuar en la Sala';
+
+            requestAndroidFullscreenLandscape(true);
+            requestAndroidMotionPermissions();
+        }
+
+        async function requestAndroidMotionPermissions() {
+            lastGyroAlpha = null;
+            lastGyroBeta = null;
+            lastGyroGamma = null;
+
+            try {
+                if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+                    const state = await DeviceOrientationEvent.requestPermission();
+                    gyroEnabled = (state === 'granted');
+                }
+                if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+                    const mState = await DeviceMotionEvent.requestPermission();
+                    stepWalkEnabled = (mState === 'granted');
+                }
+            } catch (e) {
+                // En Android Chrome los permisos de sensores están habilitados por defecto sobre HTTPS/localhost
+            }
+            updateSensorHudStatus();
+        }
+
+        function updateSensorHudStatus() {
+            const hudSensor = document.getElementById('hud-sensor-status');
+            const walkBtnLbl = document.getElementById('btn-walk-sensor-label');
+            const menuStepBtn = document.getElementById('btn-step-menu-toggle');
+            if (hudSensor) {
+                hudSensor.textContent = stepWalkEnabled ? '📱 360° + Pasos Activos' : '📱 Vista 360° Activa';
+            }
+            if (walkBtnLbl) {
+                walkBtnLbl.textContent = stepWalkEnabled ? 'Pasos ON' : 'Pasos OFF';
+            }
+            if (menuStepBtn) {
+                menuStepBtn.textContent = stepWalkEnabled ? 'Activado (Podómetro)' : 'Desactivado (Solo Joystick)';
+            }
+        }
+
+        function toggleStepWalkSensor() {
+            stepWalkEnabled = !stepWalkEnabled;
+            phoneForwardImpulse = 0;
+            updateSensorHudStatus();
+            showToast(stepWalkEnabled ? '🚶 Caminata con movimiento del teléfono activada' : '🕹️ Modo solo joystick activado');
+        }
+
+        function recenterAndroidView() {
+            lastGyroAlpha = null;
+            lastGyroBeta = null;
+            lastGyroGamma = null;
+            if (isSeated && currentSeatData) {
+                player.yaw = currentSeatData.yaw;
+                player.pitch = 0.08;
+            } else {
+                player.yaw = 0;
+                player.pitch = 0.05;
+            }
+            showToast('🎯 Vista centrada hacia la pantalla');
+        }
+
+        async function requestAndroidFullscreenLandscape(silent = false) {
+            try {
+                const docEl = document.documentElement;
+                if (!document.fullscreenElement && docEl.requestFullscreen) {
+                    await docEl.requestFullscreen();
+                } else if (!document.webkitFullscreenElement && docEl.webkitRequestFullscreen) {
+                    docEl.webkitRequestFullscreen();
+                }
+                if (screen.orientation && screen.orientation.lock) {
+                    await screen.orientation.lock('landscape').catch(() => {});
+                }
+                if (!silent) showToast('📱 Pantalla completa horizontal activada');
+            } catch (e) {
+                if (!silent) showToast('Gira tu Android en horizontal para mejor experiencia');
+            }
+        }
+
+        function toggleAndroidGyroscope() {
+            if (gyroEnabled) {
+                gyroEnabled = false;
+                lastGyroAlpha = null;
+                lastGyroBeta = null;
+                const lbl = document.getElementById('btn-gyro-label');
+                if (lbl) lbl.textContent = 'Giroscopio';
+                showToast('📱 Giroscopio desactivado');
+                return;
+            }
+
+            const enableHandler = () => {
+                gyroEnabled = true;
+                lastGyroAlpha = null;
+                lastGyroBeta = null;
+                const lbl = document.getElementById('btn-gyro-label');
+                if (lbl) lbl.textContent = 'Giro ON';
+                showToast('📱 Giroscopio activo: mueve tu teléfono para mirar');
+            };
+
+            if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+                DeviceOrientationEvent.requestPermission().then(state => {
+                    if (state === 'granted') enableHandler();
+                    else showToast('Permiso de sensores denegado');
+                }).catch(() => showToast('Sensores de movimiento no disponibles'));
+            } else if ('DeviceOrientationEvent' in window) {
+                enableHandler();
+            } else {
+                showToast('Tu dispositivo no reporta giroscopio');
+            }
+        }
+
+        function applyGraphicsQuality(mode, silent = false) {
+            graphicsQualityMode = mode;
+            const btn = document.getElementById('btn-quality-toggle');
+            if (mode === 'android') {
+                renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.35));
+                renderer.shadowMap.enabled = false;
+                if (bloomPass) bloomPass.enabled = false;
+                if (btn) btn.textContent = 'Android 60 FPS (Fluido)';
+                if (!silent) showToast('⚡ Modo Android 60 FPS activado');
+            } else {
+                renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+                renderer.shadowMap.enabled = true;
+                if (bloomPass) bloomPass.enabled = true;
+                if (btn) btn.textContent = 'Ultra AAA (Sombras + Bloom)';
+                if (!silent) showToast('✨ Modo Gráfico Ultra AAA activado');
+            }
+            onWindowResize();
+        }
+
+        function openMenuOverlay() {
+            isInCinemaMode = false;
+            document.getElementById('menu-overlay').classList.remove('hidden');
+            document.getElementById('crosshair').classList.add('hidden');
+            document.getElementById('live-hud').classList.add('hidden');
+            document.getElementById('virtual-controls').classList.add('hidden');
+            document.getElementById('interaction-prompt').classList.add('hidden');
+            if (document.pointerLockElement) {
+                document.exitPointerLock();
+            }
+        }
+
+        function bindVirtualJoystick(zoneId, knobId, stateObj) {
+            const zone = document.getElementById(zoneId);
+            const knob = document.getElementById(knobId);
+            const maxRadius = 38;
+
+            zone.addEventListener('pointerdown', (e) => {
+                e.preventDefault();
+                stateObj.active = true;
+                stateObj.pointerId = e.pointerId;
+                zone.setPointerCapture(e.pointerId);
+                updateKnob(e);
+            });
+
+            zone.addEventListener('pointermove', (e) => {
+                if (!stateObj.active || e.pointerId !== stateObj.pointerId) return;
+                updateKnob(e);
+            });
+
+            const resetKnob = (e) => {
+                if (e.pointerId !== stateObj.pointerId) return;
+                stateObj.active = false;
+                stateObj.pointerId = null;
+                stateObj.x = 0;
+                stateObj.y = 0;
+                knob.style.transform = 'translate(0px, 0px)';
+            };
+
+            zone.addEventListener('pointerup', resetKnob);
+            zone.addEventListener('pointercancel', resetKnob);
+
+            function updateKnob(e) {
+                const rect = zone.getBoundingClientRect();
+                const cx = rect.left + rect.width / 2;
+                const cy = rect.top + rect.height / 2;
+                let dx = e.clientX - cx;
+                let dy = e.clientY - cy;
+                const dist = Math.hypot(dx, dy);
+                if (dist > maxRadius) {
+                    dx = (dx / dist) * maxRadius;
+                    dy = (dy / dist) * maxRadius;
+                }
+                knob.style.transform = `translate(${dx}px, ${dy}px)`;
+                stateObj.x = dx / maxRadius;
+                stateObj.y = dy / maxRadius;
+            }
+        }
+
+        function setupControlsAndEvents() {
+            document.getElementById('btn-enter').addEventListener('click', () => enterCinemaMode(false));
+
+            document.addEventListener('mousemove', (e) => {
+                if (!isPointerLocked || !isInCinemaMode) return;
+                const sensitivity = 0.0021;
+                player.yaw -= e.movementX * sensitivity;
+                player.pitch = Math.max(-1.35, Math.min(1.35, player.pitch - e.movementY * sensitivity));
+            });
+
+            window.addEventListener('keydown', (e) => {
+                if (e.code in keys) keys[e.code] = true;
+
+                if (e.code === 'KeyE' && isInCinemaMode) {
+                    handleContextInteraction();
+                } else if (e.code === 'KeyF') {
+                    toggleFlashlight();
+                } else if (e.code === 'KeyM') {
+                    toggleVideoMute();
+                } else if (e.code === 'Space' || e.code === 'KeyP') {
+                    if (isInCinemaMode) {
+                        e.preventDefault();
+                        togglePlayPauseMovie();
+                    }
+                }
+            });
+
+            window.addEventListener('keyup', (e) => {
+                if (e.code in keys) keys[e.code] = false;
+            });
+
+            bindVirtualJoystick('joy-move-zone', 'joy-move-knob', joyMove);
+            bindVirtualJoystick('joy-look-zone', 'joy-look-knob', joyLook);
+
+            document.getElementById('btn-touch-flashlight').addEventListener('click', toggleFlashlight);
+            document.getElementById('btn-touch-menu').addEventListener('click', openMenuOverlay);
+            document.getElementById('btn-touch-interact').addEventListener('click', handleContextInteraction);
+            document.getElementById('btn-touch-walk-sensor').addEventListener('click', toggleStepWalkSensor);
+            document.getElementById('btn-touch-recenter').addEventListener('click', recenterAndroidView);
+            document.getElementById('btn-touch-fullscreen').addEventListener('click', () => requestAndroidFullscreenLandscape(false));
+
+            const menuStepBtn = document.getElementById('btn-step-menu-toggle');
+            if (menuStepBtn) menuStepBtn.addEventListener('click', toggleStepWalkSensor);
+
+            const qualityBtn = document.getElementById('btn-quality-toggle');
+            if (qualityBtn) {
+                qualityBtn.addEventListener('click', () => {
+                    applyGraphicsQuality(graphicsQualityMode === 'android' ? 'ultra' : 'android', false);
+                });
+            }
+
+            // Control de cámara 360° real al mover/girar el teléfono Android
+            window.addEventListener('deviceorientation', (e) => {
+                if (!gyroEnabled || !isInCinemaMode || e.alpha === null || e.beta === null) return;
+                const isLandscape = window.innerWidth >= window.innerHeight;
+                if (lastGyroAlpha !== null && lastGyroBeta !== null) {
+                    let dAlpha = e.alpha - lastGyroAlpha;
+                    if (dAlpha > 180) dAlpha -= 360;
+                    if (dAlpha < -180) dAlpha += 360;
+
+                    player.yaw += THREE.MathUtils.degToRad(dAlpha) * 0.95;
+
+                    if (isLandscape && e.gamma !== null && lastGyroGamma !== null) {
+                        let dGamma = e.gamma - lastGyroGamma;
+                        if (Math.abs(dGamma) < 45) {
+                            player.pitch = Math.max(-1.35, Math.min(1.35, player.pitch - THREE.MathUtils.degToRad(dGamma) * 0.85));
+                        }
+                    } else {
+                        const dBeta = e.beta - lastGyroBeta;
+                        if (Math.abs(dBeta) < 45) {
+                            player.pitch = Math.max(-1.35, Math.min(1.35, player.pitch + THREE.MathUtils.degToRad(dBeta) * 0.85));
+                        }
+                    }
+                }
+                lastGyroAlpha = e.alpha;
+                lastGyroBeta = e.beta;
+                lastGyroGamma = e.gamma;
+            });
+
+            // Detector inercial de pasos / movimiento físico del teléfono (Podómetro 3D)
+            window.addEventListener('devicemotion', (e) => {
+                if (!stepWalkEnabled || !isInCinemaMode || isSeated) return;
+
+                // Usar aceleración lineal si está disponible, o filtrar gravedad
+                const lin = e.acceleration;
+                if (lin && lin.x !== null && lin.y !== null && lin.z !== null) {
+                    const linMag = Math.hypot(lin.x, lin.y, lin.z);
+                    if (linMag > 1.35 && linMag < 18) {
+                        phoneForwardImpulse = Math.min(1.0, Math.max(phoneForwardImpulse, linMag * 0.28));
+                    }
+                    return;
+                }
+
+                const acc = e.accelerationIncludingGravity;
+                if (!acc || acc.x === null) return;
+                const totalMag = Math.hypot(acc.x, acc.y, acc.z);
+                filteredAccelMag = filteredAccelMag * 0.82 + totalMag * 0.18;
+                const delta = Math.abs(totalMag - filteredAccelMag);
+                const now = performance.now();
+
+                if (delta > 1.45 && (now - lastStepTimestamp) > 260) {
+                    lastStepTimestamp = now;
+                    phoneForwardImpulse = Math.min(1.0, phoneForwardImpulse + 0.65);
+                }
+            });
+
+            // Deslizar el dedo sobre el lienzo 3D como ajuste fino adicional
+            let touchLookId = null;
+            let lastTouchX = 0;
+            let lastTouchY = 0;
+            const canvasContainer = document.getElementById('canvas-container');
+            canvasContainer.addEventListener('pointerdown', (e) => {
+                if (e.pointerType === 'touch' && isInCinemaMode && touchLookId === null) {
+                    touchLookId = e.pointerId;
+                    lastTouchX = e.clientX;
+                    lastTouchY = e.clientY;
+                }
+            });
+            canvasContainer.addEventListener('pointermove', (e) => {
+                if (e.pointerId === touchLookId && isInCinemaMode) {
+                    const dx = e.clientX - lastTouchX;
+                    const dy = e.clientY - lastTouchY;
+                    lastTouchX = e.clientX;
+                    lastTouchY = e.clientY;
+                    player.yaw -= dx * 0.0042;
+                    player.pitch = Math.max(-1.35, Math.min(1.35, player.pitch - dy * 0.0036));
+                }
+            });
+            const endTouchLook = (e) => {
+                if (e.pointerId === touchLookId) touchLookId = null;
+            };
+            canvasContainer.addEventListener('pointerup', endTouchLook);
+            canvasContainer.addEventListener('pointercancel', endTouchLook);
+
+            document.getElementById('btn-play-pause').addEventListener('click', togglePlayPauseMovie);
+            document.getElementById('btn-audio-toggle').addEventListener('click', () => toggleVideoMute());
+            const flashlightMenuBtn = document.getElementById('btn-flashlight-menu');
+            if (flashlightMenuBtn) flashlightMenuBtn.addEventListener('click', toggleFlashlight);
+
+            const seekSlider = document.getElementById('video-seek-slider');
+            seekSlider.addEventListener('input', () => {
+                if (videoElement && isFinite(videoElement.duration)) {
+                    videoElement.currentTime = (seekSlider.value / 100) * videoElement.duration;
+                }
+            });
+
+            const volSlider = document.getElementById('video-volume-slider');
+            volSlider.addEventListener('input', () => {
+                if (videoElement) {
+                    videoElement.volume = volSlider.value / 100;
+                    if (videoElement.volume > 0 && videoElement.muted) toggleVideoMute(true);
+                }
+            });
+
+            const sceneSelector = document.getElementById('scene-selector');
+            sceneSelector.addEventListener('change', (e) => {
+                currentMovieMode = e.target.value;
+                if (currentMovieMode === 'demo_video' || currentMovieMode === 'custom') {
+                    if (isMoviePlaying) {
+                        setScreenTextureTarget(true);
+                        videoElement.play().catch(() => {});
+                    }
+                } else {
+                    if (videoElement) videoElement.pause();
+                    setScreenTextureTarget(false);
+                }
+            });
+
+            const videoUpload = document.getElementById('video-upload');
+            videoUpload.addEventListener('change', (e) => {
+                const file = e.target.files && e.target.files[0];
+                if (!file) return;
+                const url = URL.createObjectURL(file);
+                currentMovieMode = 'custom';
+                isDemoVideoReady = false;
+                videoElement.src = url;
+                videoElement.load();
+                videoElement.onloadeddata = () => {
+                    isDemoVideoReady = true;
+                    const optCustom = document.getElementById('option-custom-video');
+                    optCustom.disabled = false;
+                    optCustom.textContent = `04. ${file.name}`;
+                    sceneSelector.value = 'custom';
+
+                    const fnEl = document.getElementById('video-filename');
+                    fnEl.textContent = `Cargado: ${file.name}`;
+                    fnEl.classList.remove('hidden');
+
+                    if (isSeated) {
+                        toggleVideoMute(true);
+                        setMoviePlaybackState(true, true);
+                        showToast(`🎬 Proyectando: ${file.name}`);
+                    } else {
+                        setMoviePlaybackState(false, true);
+                        showToast(`📼 ${file.name} listo • Siéntate para iniciar`);
+                    }
+                };
+            });
+
+            const lightsSlider = document.getElementById('room-lights-slider');
+            lightsSlider.addEventListener('input', () => setRoomLightsLevel(Number(lightsSlider.value)));
+            document.getElementById('preset-dark').addEventListener('click', () => {
+                lightsSlider.value = 0; setRoomLightsLevel(0);
+            });
+            document.getElementById('preset-movie').addEventListener('click', () => {
+                lightsSlider.value = 20; setRoomLightsLevel(20);
+            });
+            document.getElementById('preset-cleaning').addEventListener('click', () => {
+                lightsSlider.value = 100; setRoomLightsLevel(100);
+            });
+
+            document.querySelectorAll('.teleport-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const dest = btn.getAttribute('data-teleport');
+                    if (dest === 'aisle') {
+                        standUpFromSeat();
+                        player.position.set(0, 0, 5.5);
+                        player.yaw = 0;
+                        player.pitch = 0.05;
+                        enterCinemaMode(true);
+                    } else if (dest === 'vip') {
+                        const vipSeatMesh = seatsList.find(s => s.userData.row === 'G' && s.userData.number === 9) || seatsList[0];
+                        enterCinemaMode(true);
+                        if (vipSeatMesh) sitInSeat(vipSeatMesh.userData);
+                    } else if (dest === 'front') {
+                        standUpFromSeat();
+                        player.position.set(0, 0, -9.2);
+                        player.yaw = 0;
+                        player.pitch = 0.22;
+                        enterCinemaMode(true);
+                    }
+                });
+            });
+        }
+
+        let toastTimer = null;
+        function showToast(msg) {
+            const el = document.getElementById('toast-msg');
+            if (!el) return;
+            el.textContent = msg;
+            el.style.opacity = '1';
+            clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => {
+                el.style.opacity = '0';
+            }, 2600);
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            if (composer) {
+                composer.setSize(window.innerWidth, window.innerHeight);
+            }
+        }
+
+        // ==========================================
+        // 12. BUCLE PRINCIPAL DE ANIMACIÓN
+        // ==========================================
+        function animate() {
+            const dt = Math.min(clock.getDelta(), 0.05);
+
+            if (hand1 && hand1.userData.tryBuild) hand1.userData.tryBuild();
+            if (hand2 && hand2.userData.tryBuild) hand2.userData.tryBuild();
+
+            updatePlayerMovement(dt);
+            updateInteractionRaycast();
+            renderProceduralMovie(dt);
+
+            if (dustParticles) {
+                dustParticles.rotation.y += dt * 0.018;
+            }
+
+            // Animación sutil del público mirando la pantalla
+            const elapsed = clock.getElapsedTime();
+            for (let i = 0; i < audienceMembers.length; i++) {
+                const m = audienceMembers[i];
+                m.head.rotation.y = Math.sin(elapsed * 0.65 + m.phase) * 0.09;
+                m.head.rotation.x = 0.06 + Math.cos(elapsed * 0.5 + m.phase) * 0.035;
+                m.torso.scale.y = 1 + Math.sin(elapsed * 1.8 + m.phase) * 0.015;
+
+                // Gesto natural ocasional de comer palomitas si tiene cubo
+                if (m.hasPopcorn && m.rightForearm) {
+                    const cycle = (elapsed * 0.35 + m.phase) % 6.0;
+                    if (cycle < 1.1) {
+                        const lift = Math.sin((cycle / 1.1) * Math.PI);
+                        m.rightForearm.rotation.x = 1.25 + lift * 1.15;
+                        m.rightForearm.rotation.z = 0.14 + lift * 0.25;
+                    } else {
+                        m.rightForearm.rotation.x = 1.25;
+                        m.rightForearm.rotation.z = 0.14;
+                    }
+                }
+            }
+
+            const isXRPresenting = renderer.xr && renderer.xr.isPresenting;
+            if (composer && !isXRPresenting) {
+                composer.render();
+            } else {
+                renderer.render(scene, camera);
+            }
+        }
+
+        window.onload = function () {
+            init();
+        };
+    </script>
+    <script src="./www/js/vr-norix.js"></script>
+</body>
+</html>
